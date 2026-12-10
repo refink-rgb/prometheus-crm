@@ -21,6 +21,8 @@ interface SidebarProps {
   showSatisfaction?: boolean
   /** Prometheus 2.0: management only while it is being built. */
   show2?: boolean
+  /** Team leaderboard: see canViewLeaderboard in lib/permissions.ts. */
+  showLeaderboard?: boolean
 }
 
 function capacityColor(total: number): string {
@@ -128,6 +130,18 @@ const CapacityIcon = (
   </svg>
 )
 
+// A trophy cup, in the same 1.8 stroke as its neighbours.
+const LeaderboardIcon = (
+  <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 4h8v5a4 4 0 0 1-8 0V4z" />
+    <path d="M8 6H5a3 3 0 0 0 3 4" />
+    <path d="M16 6h3a3 3 0 0 1-3 4" />
+    <line x1="12" y1="13" x2="12" y2="17" />
+    <line x1="8.5" y1="20" x2="15.5" y2="20" />
+    <path d="M9.5 20a2.5 3 0 0 1 5 0" />
+  </svg>
+)
+
 const BrandsIcon = (
   <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 21V7a2 2 0 012-2h6a2 2 0 012 2v14" />
@@ -162,7 +176,7 @@ const ShowcaseIcon = (
   </svg>
 )
 
-export default function Sidebar({ email, capacity = null, showCodes = false, showSatisfaction = false, show2 = false }: SidebarProps) {
+export default function Sidebar({ email, capacity = null, showCodes = false, showSatisfaction = false, show2 = false, showLeaderboard = false }: SidebarProps) {
   const pathname = usePathname()
 
   // Collapsed to a 60px rail. Asked for by Janella, 1 Sep: reviewing creatives
@@ -257,6 +271,12 @@ export default function Sidebar({ email, capacity = null, showCodes = false, sho
       matches: (p) => p.startsWith('/capacity'),
       icon: CapacityIcon,
     },
+    ...(showLeaderboard ? [{
+      href: '/leaderboard',
+      label: 'Leaderboard',
+      matches: (p: string) => p.startsWith('/leaderboard'),
+      icon: LeaderboardIcon,
+    }] : []),
     // Management only. The page 404s for anyone else too — the link is hidden
     // so it is not a door people rattle, not as the security boundary.
     ...(showCodes ? [{

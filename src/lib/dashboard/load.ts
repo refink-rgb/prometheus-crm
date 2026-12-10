@@ -26,7 +26,7 @@ const MISSING_TABLE = new Set(['42P01', 'PGRST205'])
 const PAGE = 1000
 
 // PostgREST caps responses at 1000 rows; page until a short page comes back.
-async function paged<T>(
+export async function paged<T>(
   run: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string; code?: string } | null }>,
 ): Promise<{ rows: T[]; error: { message: string; code?: string } | null }> {
   const rows: T[] = []

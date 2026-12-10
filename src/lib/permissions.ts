@@ -43,6 +43,16 @@ export function canViewCapacity(email: string | undefined | null): boolean {
   return !!email && CAPACITY_REVIEWERS.includes(email.toLowerCase())
 }
 
+// The team leaderboard at /leaderboard. It opens to capacity reviewers first so
+// the numbers can be checked against what people actually shipped before the
+// team is ranked by them. Set this to true to show it to everyone with CRM
+// access (the (app) layout already turns away anyone without can_edit).
+const LEADERBOARD_OPEN_TO_TEAM = false
+
+export function canViewLeaderboard(email: string | undefined | null): boolean {
+  return LEADERBOARD_OPEN_TO_TEAM ? !!email : canViewCapacity(email)
+}
+
 /** Offers are strategist-owned: the assignee picker lists the management roster. */
 export function isOfferAssignee(email: string | undefined | null): boolean {
   return isManagement(email)
