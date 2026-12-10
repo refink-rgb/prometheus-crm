@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  buildRows, computeFacts, coverage, formatWorkingTime, inFlightByEditor, leaders, periodInfo, shippedCardIds, workingMs,
+  buildRows, computeFacts, coverage, formatWorkingTime, inFlightByEditor, leaders, periodInfo, sentCardIds, workingMs,
   type LbEvent, type LbProject, type LbTrack,
 } from './leaderboard'
 
@@ -52,7 +52,10 @@ test('a clean run: build, client review, ship', () => {
   assert.equal(row.firstPass, 1)
   assert.equal(row.firstPassOf, 1)
   assert.equal(row.buildMedianMs, 24 * HOUR)
-  assert.equal(row.shippedBefore, null)
+  assert.equal(row.sentBefore, null)
+  // Sent is dated when it first reached the client, a day before it was approved.
+  assert.deepEqual(facts.lp.sent, [{ editorId: 'ana', day: '2026-11-04', cardId: 'p1' }])
+  assert.equal(row.sent, 1)
   assert.equal(row.assets, null)
 })
 
@@ -115,6 +118,34 @@ test('credit follows whoever was assigned at the time', () => {
   assert.equal(facts.lp.builds[0].editorId, 'ana')
   assert.equal(facts.lp.revisions[0].editorId, 'ben')
   assert.equal(facts.lp.ships[0].editorId, 'ben')
+})
+
+test('an assignment the log missed: the later known editor wins', () => {
+  const run = (card: string) => [
+    move(card, 'lp', 'brief', 'in_progress', at('2026-11-02', 14)),
+    move(card, 'lp', 'in_progress', 'client_review', at('2026-11-03', 14)),
+    move(card, 'lp', 'client_review', 'ready', at('2026-11-05', 14)),
+  ]
+  const facts = computeFacts([
+    // Logged to Ana from the project page, then handed to Ben on the pipeline
+    // card, which wrote nothing to the log. The project says Ben.
+    assign('p1', 'lp', 'ana', null, at('2026-11-01', 10)),
+    ...run('p1'),
+    // Same gap, but a later logged change shows Ben held it before Cy took over.
+    assign('p2', 'lp', 'ana', null, at('2026-11-01', 10)),
+    ...run('p2'),
+    assign('p2', 'lp', 'cy', 'ben', at('2026-11-20', 10)),
+    // Log and project agree: nothing to correct.
+    assign('p3', 'lp', 'ana', null, at('2026-11-01', 10)),
+    ...run('p3'),
+    // Unassigned since (or the account was removed): the logged editor keeps it.
+    assign('p4', 'lp', 'ana', null, at('2026-11-01', 10)),
+    ...run('p4'),
+  ], [project('p1', 'ben', null), project('p2', 'cy', null), project('p3', 'ana', null), project('p4', null, null)])
+
+  const who = (list: Array<{ cardId: string; editorId: string }>) => Object.fromEntries(list.map(x => [x.cardId, x.editorId]))
+  assert.deepEqual(who(facts.lp.ships), { p1: 'ben', p2: 'ben', p3: 'ana', p4: 'ana' })
+  assert.deepEqual(who(facts.lp.builds), { p1: 'ben', p2: 'ben', p3: 'ana', p4: 'ana' })
 })
 
 test('a reopened track is not shipped twice, and unassigned work credits nobody', () => {
@@ -192,12 +223,12 @@ test('rows: period filter, comparison, ranking with ties, removed accounts', () 
   const { range, previous } = periodInfo('month', '2026-12-10')
   const rows = buildRows({ facts, track: 'lp', range, previous, names })
 
-  assert.deepEqual(rows.map(r => [r.name, r.rank, r.shipped, r.shippedBefore]), [
+  assert.deepEqual(rows.map(r => [r.name, r.rank, r.sent, r.sentBefore]), [
     ['Ana', 1, 2, 1],
     ['Ben', 1, 2, 0],
     ['Cy', 3, 1, 0],
   ])
-  assert.deepEqual(shippedCardIds(facts, 'lp', range).sort(), ['a1', 'a2', 'b1', 'b2', 'c1', 'gone1'])
+  assert.deepEqual(sentCardIds(facts, 'lp', range).sort(), ['a1', 'a2', 'b1', 'b2', 'c1', 'gone1'])
   assert.equal(buildRows({ facts, track: 'creative', range, previous, names }).length, 0)
 })
 
@@ -234,6 +265,7 @@ test('finished work the log never saw is counted on its launch date', () => {
 
   const [row] = buildRows({ facts, track: 'lp', range: ALL, previous: null, names })
   assert.equal(row.shipped, 4)
+  assert.equal(row.sent, 4) // the logged one and the three dated by launch
   assert.equal(row.firstPassOf, 0) // no approval data for the estimated ones
   assert.deepEqual(coverage(facts, 'lp', ALL, names), { estimated: 3, unassigned: 1, formerAccounts: 0 })
   // Period views only pick up what falls inside them.
@@ -259,6 +291,36 @@ test('an unassigned logged ship is reported, and hidden people are left off', ()
   assert.deepEqual(coverage(facts, 'lp', ALL, names, hidden), { estimated: 0, unassigned: 1, formerAccounts: 1 })
 })
 
+test('sent to client: once per page, and it sets the order', () => {
+  const facts = computeFacts([
+    // Ana: two pages with the client, neither approved yet.
+    move('a1', 'lp', 'internal_review', 'client_review', at('2026-12-02')),
+    move('a2', 'lp', 'internal_review', 'client_review', at('2026-12-03')),
+    // Ben: one page, back and forth with the client, then approved.
+    move('b1', 'lp', 'internal_review', 'client_review', at('2026-12-01')),
+    move('b1', 'lp', 'client_review', 'revisions', at('2026-12-02'), 'client'),
+    move('b1', 'lp', 'revisions', 'client_review', at('2026-12-03')),
+    move('b1', 'lp', 'client_review', 'ready', at('2026-12-04')),
+  ], [
+    project('a1', 'ana', null), project('a2', 'ana', null), project('b1', 'ben', null),
+    // With the client today, but the hand-over was never logged.
+    project('c1', 'cy', null, { lp_stage: 'client_review', due_date: '2026-12-05' }),
+    // Still being built: not sent.
+    project('c2', 'cy', null, { lp_stage: 'in_progress', due_date: '2026-12-05' }),
+  ], '2026-12-10')
+
+  assert.deepEqual(facts.lp.sent.map(s => [s.cardId, s.day]), [
+    ['b1', '2026-12-01'], ['a1', '2026-12-02'], ['a2', '2026-12-03'], ['c1', '2026-12-05'],
+  ])
+  const rows = buildRows({ facts, track: 'lp', range: ALL, previous: null, names })
+  // Ana leads on sent although Ben is the only one with a page shipped.
+  assert.deepEqual(rows.map(r => [r.name, r.rank, r.sent, r.shipped]), [
+    ['Ana', 1, 2, 0],
+    ['Ben', 2, 1, 1],
+    ['Cy', 2, 1, 0],
+  ])
+})
+
 test('in flight: assigned, past the brief, not finished', () => {
   const projects = [
     project('p1', 'ana', 'ben', { lp_stage: 'client_review', creatives_stage: 'in_progress' }),
@@ -273,18 +335,18 @@ test('in flight: assigned, past the brief, not finished', () => {
 
   const facts = computeFacts([move('p4', 'lp', 'client_review', 'ready', at('2026-11-03'))], projects)
   const [row] = buildRows({ facts, track: 'lp', range: ALL, previous: null, names, inFlight: inFlightByEditor(projects, 'lp') })
-  assert.deepEqual([row.shipped, row.inFlight, row.withClient], [1, 2, 1])
+  assert.deepEqual([row.sent, row.shipped, row.inFlight, row.withClient], [1, 1, 2, 1])
 })
 
 test('leaders need three samples for speed and first-pass', () => {
-  const base = { rank: 1, shippedBefore: null, assets: null, internalClean: 0, internalOf: 0, inFlight: 0, withClient: 0 }
+  const base = { rank: 1, sent: 0, sentBefore: null, assets: null, internalClean: 0, internalOf: 0, inFlight: 0, withClient: 0 }
   const rows = [
-    { ...base, id: 'ana', name: 'Ana', shipped: 5, buildMedianMs: 30 * HOUR, buildCount: 4, revisionMedianMs: 2 * HOUR, revisionCount: 2, firstPass: 3, firstPassOf: 4 },
-    { ...base, id: 'ben', name: 'Ben', shipped: 3, buildMedianMs: 10 * HOUR, buildCount: 3, revisionMedianMs: 5 * HOUR, revisionCount: 3, firstPass: 3, firstPassOf: 3 },
+    { ...base, id: 'ana', name: 'Ana', sent: 6, shipped: 5, buildMedianMs: 30 * HOUR, buildCount: 4, revisionMedianMs: 2 * HOUR, revisionCount: 2, firstPass: 3, firstPassOf: 4 },
+    { ...base, id: 'ben', name: 'Ben', sent: 4, shipped: 3, buildMedianMs: 10 * HOUR, buildCount: 3, revisionMedianMs: 5 * HOUR, revisionCount: 3, firstPass: 3, firstPassOf: 3 },
     // One fast card does not top the board.
     { ...base, id: 'cy', name: 'Cy', shipped: 0, buildMedianMs: 1 * HOUR, buildCount: 1, revisionMedianMs: null, revisionCount: 0, firstPass: 1, firstPassOf: 1 },
   ]
-  assert.deepEqual(leaders(rows, 'shipped').map(r => r.name), ['Ana', 'Ben'])
+  assert.deepEqual(leaders(rows, 'sent').map(r => r.name), ['Ana', 'Ben'])
   assert.deepEqual(leaders(rows, 'build').map(r => r.name), ['Ben', 'Ana'])
   assert.deepEqual(leaders(rows, 'revision').map(r => r.name), ['Ben'])
   assert.deepEqual(leaders(rows, 'first_pass').map(r => r.name), ['Ben', 'Ana'])

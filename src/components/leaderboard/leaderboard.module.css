@@ -1,0 +1,143 @@
+/* /leaderboard. The page is one picture: a lane per person, the bar is how much
+   they have sent to clients, measured against whoever is in front. Everything
+   else stays quiet so the race reads at a glance. Colours come from the theme
+   variables, so light mode follows without a second set of rules. */
+
+.page { padding: var(--space-6) 32px 48px; max-width: 1320px; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
+.title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: var(--text-primary); margin: 0; }
+.controls { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+
+/* The one loud line on the page. */
+.headline {
+  margin: 44px 0 0; max-width: 20ch;
+  font-size: clamp(30px, 4.2vw, 52px); font-weight: 700; line-height: 1.04; letter-spacing: -0.035em;
+  color: var(--text-primary); text-wrap: balance;
+}
+.headline b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.chase { margin: 14px 0 0; font-size: 17px; line-height: 1.4; color: var(--text-secondary); }
+
+.warn {
+  margin-top: var(--space-5); padding: var(--space-3) var(--space-4); border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  font-size: var(--text-base); color: var(--text-primary);
+}
+
+/* --- Lanes ------------------------------------------------------------------ */
+
+.lanes {
+  list-style: none; margin: 40px 0 0; padding: 0;
+  --cols: 34px minmax(170px, 240px) minmax(140px, 1fr) 96px repeat(var(--figs), 78px);
+}
+.lane, .head {
+  display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 18px;
+  padding: 0 18px;
+}
+.head { padding-bottom: 10px; font-size: var(--text-sm); color: var(--text-muted); }
+.head > span { white-space: nowrap; }
+.right { text-align: right; }
+
+.lane {
+  min-height: 68px; border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.lane:last-child { border-bottom: 1px solid var(--border); }
+.me { background: color-mix(in srgb, var(--accent) 6%, transparent); border-radius: 10px; }
+
+.rank { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-muted); }
+.lead .rank { color: var(--accent); }
+
+.who { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 0; }
+.whoText { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-md); font-weight: 600; color: var(--text-primary); }
+.name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.you {
+  flex-shrink: 0; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  color: var(--accent); background: var(--accent-muted);
+}
+.awards { display: flex; gap: 6px; flex-wrap: wrap; }
+.award {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; white-space: nowrap;
+  color: var(--text-secondary); border: 1px solid var(--border);
+}
+.award svg { color: var(--accent); flex-shrink: 0; }
+
+.track { height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
+.bar {
+  height: 100%; width: var(--w); min-width: 8px; border-radius: 999px; transform-origin: left center;
+  background: color-mix(in srgb, var(--text-primary) 34%, transparent);
+  animation: grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i) * 70ms);
+}
+.me .bar { background: color-mix(in srgb, var(--text-primary) 62%, transparent); }
+.lead .bar {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, transparent), var(--accent));
+  box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+@keyframes grow { from { transform: scaleX(0); } }
+
+.sent { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; }
+.sentNum { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; color: var(--text-primary); }
+.up, .down { font-size: var(--text-sm); font-weight: 600; }
+.up { color: var(--success); }
+.down { color: var(--text-muted); }
+
+.fig { text-align: right; font-size: var(--text-md); font-weight: 500; color: var(--text-primary); white-space: nowrap; }
+.thin { color: var(--text-muted); }
+.figLabel { display: none; }
+
+.empty {
+  margin-top: 40px; padding: 28px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  font-size: var(--text-md); color: var(--text-secondary);
+}
+
+/* --- How it's counted: there when wanted, out of the way otherwise ---------- */
+
+.how { margin-top: 28px; font-size: var(--text-base); color: var(--text-secondary); }
+.how > summary {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+  padding: 6px 0; color: var(--text-muted); font-size: var(--text-base);
+}
+.how > summary::-webkit-details-marker { display: none; }
+.how > summary:hover { color: var(--text-primary); }
+.how > summary:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+.how > summary svg { transition: transform 0.15s; }
+.how[open] > summary svg { transform: rotate(90deg); }
+.terms { margin: 12px 0 0; display: grid; grid-template-columns: max-content minmax(0, 62ch); gap: 8px 20px; line-height: 1.5; }
+.terms dt { color: var(--text-primary); font-weight: 600; }
+.terms dd { margin: 0; }
+.notes { margin: 16px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-width: 80ch; line-height: 1.5; color: var(--text-muted); }
+
+/* --- Narrow screens: the bar goes under the name, figures wrap beneath ------ */
+
+@media (max-width: 980px) {
+  .page { padding: var(--space-5) 16px 40px; }
+  .headline { margin-top: 28px; }
+  .head { display: none; }
+  .lanes { margin-top: 28px; }
+  .lane {
+    grid-template-columns: 26px minmax(0, 1fr) auto; row-gap: 10px; padding: 14px 12px;
+    grid-template-areas: "rank who sent" "race race race" "figs figs figs";
+  }
+  .rank { grid-area: rank; }
+  .who { grid-area: who; padding: 0; }
+  .sent { grid-area: sent; }
+  .race { grid-area: race; }
+  .figs { grid-area: figs; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .fig { text-align: left; font-size: var(--text-base); }
+  .figLabel { display: inline; margin-right: 5px; color: var(--text-muted); font-weight: 400; }
+  .terms { grid-template-columns: 1fr; gap: 2px; }
+  .terms dd { margin-bottom: 8px; }
+}
+@media (min-width: 981px) {
+  /* The figures sit straight in the lane's grid on wide screens. */
+  .figs { display: contents; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar { animation: none; }
+  .how > summary svg { transition: none; }
+}

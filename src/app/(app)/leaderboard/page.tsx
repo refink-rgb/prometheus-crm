@@ -33,5 +33,7 @@ export default async function LeaderboardPage({
 
   const data = await loadLeaderboard(supabase, profiles, { period, track, today: easternToday() })
 
-  return <LeaderboardView data={data} period={period} track={track} viewerId={me?.id ?? null} />
+  const viewerOnTrack = !!me && (track === 'lp' ? me.is_lp_editor : me.is_creative_editor)
+
+  return <LeaderboardView data={data} period={period} track={track} viewerId={me?.id ?? null} viewerOnTrack={viewerOnTrack} />
 }

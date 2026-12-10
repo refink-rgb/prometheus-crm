@@ -490,11 +490,30 @@ export async function updateProjectEditor(
     if (!capable) return { error: 'That person is not on the roster for this track.' }
   }
 
+  // Read first so the change can be logged. The leaderboard credits work to
+  // whoever held the track at the time, replayed from these events; this path
+  // used to write the assignment and log nothing.
+  const prev = eventsEnabled()
+    ? (await supabase.from('projects').select(column).eq('id', projectId).single()).data
+    : null
+
   const { error } = await supabase
     .from('projects')
     .update({ [column]: editorId })
     .eq('id', projectId)
   if (error) return { error: error.message }
+
+  const prevEditor = prev ? (prev as unknown as Record<string, string | null>)[column] : null
+  if (prev && prevEditor !== editorId) {
+    await logEvents([{
+      event_type: 'assigned',
+      card_id: projectId,
+      brand_id: brandId,
+      track,
+      ...actorFromUser(user),
+      payload: { assignee_id: editorId, previous_assignee_id: prevEditor, via: 'pipeline_card' },
+    }])
+  }
 
   revalidatePath('/pipeline')
   revalidatePath(`/brands/${brandId}/projects/${projectId}`)
@@ -2875,6 +2894,14 @@ export async function updateProjectDetails(
     }
   }
 
+  // An editor changed from the edit form is an assignment like any other: read
+  // the current pair so the change can be logged once the save lands.
+  const editorKeys = (['lp_editor_id', 'creative_editor_id'] as const).filter(k => k in patch)
+  const prevEditors = editorKeys.length > 0 && eventsEnabled()
+    ? (await supabase.from('projects').select('lp_editor_id, creative_editor_id').eq('id', projectId).single()).data as
+        { lp_editor_id: string | null; creative_editor_id: string | null } | null
+    : null
+
   const { error } = await supabase
     .from('projects')
     .update(patch)
@@ -2889,6 +2916,20 @@ export async function updateProjectDetails(
     } else {
       throw new Error(`Failed to update project: ${error.message}`)
     }
+  }
+
+  if (prevEditors) {
+    const actor = actorFromUser(user)
+    await logEvents(editorKeys
+      .filter(k => ((patch[k] as string | null) || null) !== prevEditors[k])
+      .map(k => ({
+        event_type: 'assigned' as const,
+        card_id: projectId,
+        brand_id: brandId,
+        track: k === 'lp_editor_id' ? 'lp' as const : 'creative' as const,
+        ...actor,
+        payload: { assignee_id: (patch[k] as string | null) || null, previous_assignee_id: prevEditors[k], via: 'edit_form' },
+      })))
   }
 
   revalidatePath(`/brands/${brandId}/projects/${projectId}`)

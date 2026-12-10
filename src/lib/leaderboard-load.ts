@@ -9,7 +9,7 @@ import type { createClient } from '@/lib/supabase/server'
 import { paged } from '@/lib/dashboard/load'
 import { profileName, type Profile } from '@/lib/types'
 import {
-  buildRows, computeFacts, coverage, inFlightByEditor, periodInfo, shippedCardIds,
+  buildRows, computeFacts, coverage, inFlightByEditor, periodInfo, sentCardIds,
   type LbCoverage, type LbEvent, type LbPeriod, type LbProject, type LbRow, type LbTrack, type PeriodInfo,
 } from './leaderboard'
 
@@ -93,7 +93,7 @@ export async function loadLeaderboard(
   const names = new Map(profiles.map(p => [p.id, profileName(p)]))
   const hidden = hiddenIds(profiles)
   const assetCounts = opts.track === 'creative'
-    ? await creativeCounts(supabase, shippedCardIds(facts, 'creative', period.range))
+    ? await creativeCounts(supabase, sentCardIds(facts, 'creative', period.range))
     : null
 
   const rows = buildRows({

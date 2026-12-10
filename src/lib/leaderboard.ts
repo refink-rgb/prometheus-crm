@@ -1,4 +1,4 @@
-// Team leaderboard: who shipped what, how fast, and how cleanly.
+// Team leaderboard: who delivered what, how fast, and how cleanly.
 //
 // Pure functions over the pipeline event log, the same source the Insights
 // charts read (lib/insights.ts). Nothing here touches the database, so the
@@ -7,8 +7,9 @@
 // Two decisions that differ from Insights, both because a leaderboard hands
 // out credit by name:
 //   * Credit goes to whoever was assigned WHEN the work happened, replayed
-//     from `assigned` events, not to the track's current editor. If a page is
-//     built by one person and revised by another, each gets their part.
+//     from `assigned` events, where the log can be trusted (see editorAt). If
+//     a page is built by one person and revised by another, each gets their
+//     part. Where the log has a gap, the track's current editor gets it.
 //   * Durations skip weekends, so work handed over on a Friday is not three
 //     days slower than work handed over on a Monday.
 
@@ -89,6 +90,10 @@ export interface WorkCredit extends Credit { ms: number }
 export interface InternalCredit extends Credit { changeRequests: number }
 
 export interface TrackFacts {
+  /** Handed to the client: once per track, the first time it reaches Client
+   *  Review (or Ready/Live, if it never went through review). This is the
+   *  editor's finished work; whether it has shipped yet is up to the client. */
+  sent: Credit[]
   ships: ShipCredit[]
   builds: WorkCredit[]
   revisions: WorkCredit[]
@@ -105,7 +110,7 @@ export interface LeaderboardFacts {
   firstEventDay: string | null
 }
 
-const emptyTrack = (): TrackFacts => ({ ships: [], builds: [], revisions: [], internal: [], unassigned: [] })
+const emptyTrack = (): TrackFacts => ({ sent: [], ships: [], builds: [], revisions: [], internal: [], unassigned: [] })
 
 /** `today` (Eastern) caps the date given to finished work the log never saw. */
 export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?: string): LeaderboardFacts {
@@ -139,23 +144,31 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?:
   // That is not a landing page nobody was credited for.
   const isRealTrack = (p: LbProject, track: LbTrack) => track === 'creative' || !!p.lp_url
   const shipSeen = new Set<string>()
+  const sentSeen = new Set<string>()
 
+  // Who held a track at a given moment. `assigned` events are replayed, but
+  // the log is known to be incomplete: until 2026-12-10 an editor set from the
+  // pipeline card or the project edit form was written to the project and never
+  // logged. So a logged assignment is only trusted up to the next thing known
+  // for certain: the `previous_assignee_id` on the following event, or, for the
+  // last stretch, the editor on the project today. Where the log and that later
+  // fact disagree, a change went unlogged in between and the later fact wins.
+  // That keeps the board in step with what the pipeline shows.
   const editorAt = (cardId: string, track: LbTrack, atMs: number): string | null => {
-    const list = assignments.get(`${cardId}:${track}`)
-    if (list) {
-      let held: (typeof list)[number] | undefined
-      for (const a of list) {
-        if (a.at > atMs) break
-        held = a
-      }
-      if (held?.assignee) return held.assignee
-      // Before the first logged change: whoever that change took it from.
-      if (!held && list[0].previous) return list[0].previous
-    }
-    // No assignment history (set when the card was created), or it sat
-    // unassigned at the time: fall back to the current editor, as Insights does.
     const p = projectById.get(cardId)
-    return p ? (track === 'lp' ? p.lp_editor_id : p.creative_editor_id) : null
+    const current = p ? (track === 'lp' ? p.lp_editor_id : p.creative_editor_id) : null
+    const list = assignments.get(`${cardId}:${track}`)
+    // No history at all (set when the card was created): the current editor,
+    // as Insights does.
+    if (!list) return current
+    let i = -1
+    while (i + 1 < list.length && list[i + 1].at <= atMs) i++
+    // Before the first logged change: whoever that change took it from.
+    if (i < 0) return list[0].previous ?? current
+    const knownAfter = i + 1 < list.length ? list[i + 1].previous : current
+    // Nobody known afterwards (unassigned since, or the account was removed):
+    // the logged assignee still did the work.
+    return knownAfter ?? list[i].assignee ?? current
   }
 
   for (const [key, list] of stageEvents) {
@@ -165,6 +178,7 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?:
     const out = facts[track]
 
     let handedOff = false
+    let sent = false
     let shipped = false
     let clientReviewed = false
     let clientRounds = 0
@@ -192,6 +206,12 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?:
         open = null
         handedOff = true
         if (to === 'client_review') clientReviewed = true
+        if (!sent && (to === 'client_review' || SHIPPED.has(to))) {
+          sent = true // going back to the client after revisions is not a second page
+          sentSeen.add(key)
+          const editorId = editorAt(cardId, track, at)
+          if (editorId) out.sent.push({ editorId, day: easternDateOf(e.created_at), cardId })
+        }
         if (SHIPPED.has(to) && !shipped) {
           shipped = true // a reopened track that ships again is not a second project
           shipSeen.add(key)
@@ -238,15 +258,20 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?:
   // Finished work the log never saw ship: everything from before stage tracking
   // began, plus anything moved while event logging was off. Who did it is known
   // (the assigned editor); when is not, so it lands on the launch date. It
-  // counts as shipped and carries no speed or approval data.
+  // counts as shipped and carries no speed or approval data. The same goes for
+  // a track that is with the client today with no logged hand-over.
   for (const p of projects) {
     if (!p.due_date) continue
     const day = today && p.due_date > today ? today : p.due_date
     for (const track of ['lp', 'creative'] as const) {
-      if (shipSeen.has(`${p.id}:${track}`)) continue
-      const stage = track === 'lp' ? p.lp_stage : p.creatives_stage
-      if (!p.is_complete && !SHIPPED.has(stage ?? '')) continue
+      const key = `${p.id}:${track}`
+      const stage = (track === 'lp' ? p.lp_stage : p.creatives_stage) ?? ''
       const editorId = track === 'lp' ? p.lp_editor_id : p.creative_editor_id
+      const finished = p.is_complete || SHIPPED.has(stage)
+      if (editorId && !sentSeen.has(key) && (finished || stage === 'client_review' || stage === 'revisions')) {
+        facts[track].sent.push({ editorId, day, cardId: p.id })
+      }
+      if (shipSeen.has(key) || !finished) continue
       if (editorId) {
         facts[track].ships.push({ editorId, day, cardId: p.id, clientReviewed: false, clientRounds: 0, estimated: true })
       } else if (isRealTrack(p, track)) {
@@ -328,17 +353,20 @@ const within = (day: string, r: DateRange) => (r.from === null || day >= r.from)
 export interface LbRow {
   id: string
   name: string
-  /** 1-based, by shipped count; ties share a rank. */
+  /** 1-based, by work sent to the client; ties share a rank. */
   rank: number
+  /** Handed to the client for the first time in the period. */
+  sent: number
+  /** Sent in the comparison period; null when there is none. */
+  sentBefore: number | null
+  /** Of everything they sent, what reached Ready or Live in the period. */
   shipped: number
-  /** Shipped in the comparison period; null when there is none. */
-  shippedBefore: number | null
   /** Assigned right now and past the brief, but not yet Ready or Live. A
    *  snapshot of today, whatever period is showing. */
   inFlight: number
   /** The part of inFlight that is waiting on the client. */
   withClient: number
-  /** Creative track: creatives on the projects shipped. Null when not loaded. */
+  /** Creative track: creatives on the projects sent. Null when not loaded. */
   assets: number | null
   buildMedianMs: number | null
   buildCount: number
@@ -400,9 +428,9 @@ export function coverage(facts: LeaderboardFacts, track: LbTrack, range: DateRan
   }
 }
 
-/** Shipped project ids on a track in a range: what the asset count is read for. */
-export function shippedCardIds(facts: LeaderboardFacts, track: LbTrack, range: DateRange): string[] {
-  return [...new Set(facts[track].ships.filter(s => within(s.day, range)).map(s => s.cardId))]
+/** Project ids sent on a track in a range: what the asset count is read for. */
+export function sentCardIds(facts: LeaderboardFacts, track: LbTrack, range: DateRange): string[] {
+  return [...new Set(facts[track].sent.filter(s => within(s.day, range)).map(s => s.cardId))]
 }
 
 export function buildRows(args: {
@@ -430,7 +458,7 @@ export function buildRows(args: {
     let a = acc.get(id)
     if (!a) {
       a = {
-        id, name, shipped: 0, shippedBefore: previous ? 0 : null, assets: assetCounts ? 0 : null,
+        id, name, sent: 0, sentBefore: previous ? 0 : null, shipped: 0, assets: assetCounts ? 0 : null,
         inFlight: inFlight?.get(id)?.total ?? 0, withClient: inFlight?.get(id)?.withClient ?? 0,
         firstPass: 0, firstPassOf: 0, internalClean: 0, internalOf: 0, builds: [], revisions: [],
       }
@@ -439,12 +467,18 @@ export function buildRows(args: {
     return a
   }
 
+  for (const s of t.sent) {
+    if (!within(s.day, range)) continue
+    const a = get(s.editorId)
+    if (!a) continue
+    a.sent++
+    if (a.assets !== null) a.assets += assetCounts?.get(s.cardId) ?? 0
+  }
   for (const s of t.ships) {
     if (within(s.day, range)) {
       const a = get(s.editorId)
       if (!a) continue
       a.shipped++
-      if (a.assets !== null) a.assets += assetCounts?.get(s.cardId) ?? 0
       if (s.clientReviewed) {
         a.firstPassOf++
         if (s.clientRounds === 0) a.firstPass++
@@ -460,12 +494,12 @@ export function buildRows(args: {
     a.internalOf++
     if (i.changeRequests === 0) a.internalClean++
   }
-  // Only for people already on the board: someone who shipped last month and
-  // has nothing this month is not listed with a zero.
+  // Only for people already on the board: someone who sent work last month
+  // and has nothing this month is not listed with a zero.
   if (previous) {
-    for (const s of t.ships) {
+    for (const s of t.sent) {
       const a = acc.get(s.editorId)
-      if (a && within(s.day, previous)) a.shippedBefore = (a.shippedBefore ?? 0) + 1
+      if (a && within(s.day, previous)) a.sentBefore = (a.sentBefore ?? 0) + 1
     }
   }
 
@@ -478,24 +512,25 @@ export function buildRows(args: {
     revisionCount: revisions.length,
   }))
   rows.sort((a, b) =>
-    b.shipped - a.shipped
+    b.sent - a.sent
+    || b.shipped - a.shipped
     || (b.assets ?? 0) - (a.assets ?? 0)
     || (a.buildMedianMs ?? Infinity) - (b.buildMedianMs ?? Infinity)
     || a.name.localeCompare(b.name))
   rows.forEach((r, i) => {
-    r.rank = i > 0 && rows[i - 1].shipped === r.shipped ? rows[i - 1].rank : i + 1
+    r.rank = i > 0 && rows[i - 1].sent === r.sent ? rows[i - 1].rank : i + 1
   })
   return rows
 }
 
-export type LbCategory = 'shipped' | 'build' | 'revision' | 'first_pass'
+export type LbCategory = 'sent' | 'build' | 'revision' | 'first_pass'
 
 /** The people who qualify for a category, best first. Speed and first-pass
  *  need MIN_SAMPLE results so one lucky card cannot top the board. */
 export function leaders(rows: LbRow[], category: LbCategory): LbRow[] {
   const byName = (a: LbRow, b: LbRow) => a.name.localeCompare(b.name)
-  if (category === 'shipped') {
-    return rows.filter(r => r.shipped > 0).sort((a, b) => b.shipped - a.shipped || byName(a, b))
+  if (category === 'sent') {
+    return rows.filter(r => r.sent > 0).sort((a, b) => b.sent - a.sent || b.shipped - a.shipped || byName(a, b))
   }
   if (category === 'build') {
     return rows.filter(r => r.buildCount >= MIN_SAMPLE)
