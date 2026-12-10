@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  buildRows, computeFacts, formatWorkingTime, leaders, periodInfo, shippedCardIds, workingMs,
+  buildRows, computeFacts, coverage, formatWorkingTime, inFlightByEditor, leaders, periodInfo, shippedCardIds, workingMs,
   type LbEvent, type LbProject, type LbTrack,
 } from './leaderboard'
 
@@ -19,8 +19,8 @@ function move(card: string, track: LbTrack, from: string, to: string, when: stri
 function assign(card: string, track: LbTrack, assignee: string | null, previous: string | null, when: string): LbEvent {
   return { event_type: 'assigned', card_id: card, track, from_stage: null, to_stage: null, actor_label: 'pm@x.com', payload: { assignee_id: assignee, previous_assignee_id: previous }, created_at: when }
 }
-const project = (id: string, lp: string | null, creative: string | null): LbProject =>
-  ({ id, lp_editor_id: lp, creative_editor_id: creative })
+const project = (id: string, lp: string | null, creative: string | null, more: Partial<LbProject> = {}): LbProject =>
+  ({ id, lp_editor_id: lp, creative_editor_id: creative, lp_stage: 'brief', creatives_stage: 'brief', is_complete: false, due_date: null, lp_url: null, ...more })
 
 test('workingMs leaves weekends out', () => {
   // Fri 2026-11-06 16:00 → Mon 2026-11-09 16:00 is one weekday day, not three.
@@ -201,8 +201,83 @@ test('rows: period filter, comparison, ranking with ties, removed accounts', () 
   assert.equal(buildRows({ facts, track: 'creative', range, previous, names }).length, 0)
 })
 
+test('finished work the log never saw is counted on its launch date', () => {
+  const live = { lp_stage: 'live', creatives_stage: 'live', lp_url: 'https://x.com/lp' }
+  const facts = computeFacts([
+    // Logged ship: must not be counted a second time from the project row.
+    move('new', 'lp', 'client_review', 'live', at('2026-11-03')),
+  ], [
+    project('new', 'ana', 'ben', { ...live, due_date: '2026-11-05' }),
+    // Finished in May, before any event existed.
+    project('old', 'ana', 'ben', { ...live, is_complete: true, due_date: '2026-05-10' }),
+    // Archived with a stale stage value still counts as finished.
+    project('archived', 'ana', null, { is_complete: true, lp_stage: 'client_review', lp_url: 'https://x.com/a', due_date: '2026-04-02' }),
+    // Still being worked on: not done.
+    project('wip', 'ana', 'ben', { lp_stage: 'in_progress', creatives_stage: 'client_review', due_date: '2026-12-20' }),
+    // Marked ready ahead of a launch date still to come: dated today, not next year.
+    project('early', 'ana', null, { lp_stage: 'ready', lp_url: 'https://x.com/e', due_date: '2027-01-15' }),
+    // Finished, but nobody was ever assigned to the page.
+    project('nobody', null, 'ben', { ...live, due_date: '2026-06-01' }),
+    // Creatives-only: its LP track went live with the card but there is no page.
+    project('no-lp', null, 'ben', { lp_stage: 'live', creatives_stage: 'live', due_date: '2026-06-01' }),
+  ], '2026-12-10')
+
+  assert.deepEqual(facts.lp.ships.map(s => [s.cardId, s.day, !!s.estimated]), [
+    ['new', '2026-11-03', false],
+    ['old', '2026-05-10', true],
+    ['archived', '2026-04-02', true],
+    ['early', '2026-12-10', true],
+  ])
+  assert.deepEqual(facts.lp.unassigned, [{ day: '2026-06-01', cardId: 'nobody' }])
+  // 'new' creatives have no logged ship, so they fall back too; 'wip' does not.
+  assert.deepEqual(facts.creative.ships.map(s => s.cardId).sort(), ['new', 'no-lp', 'nobody', 'old'])
+
+  const [row] = buildRows({ facts, track: 'lp', range: ALL, previous: null, names })
+  assert.equal(row.shipped, 4)
+  assert.equal(row.firstPassOf, 0) // no approval data for the estimated ones
+  assert.deepEqual(coverage(facts, 'lp', ALL, names), { estimated: 3, unassigned: 1, formerAccounts: 0 })
+  // Period views only pick up what falls inside them.
+  assert.deepEqual(coverage(facts, 'lp', { from: '2026-12-01', to: '2026-12-10' }, names), { estimated: 1, unassigned: 0, formerAccounts: 0 })
+})
+
+test('an unassigned logged ship is reported, and hidden people are left off', () => {
+  const facts = computeFacts([
+    move('p1', 'lp', 'client_review', 'live', at('2026-11-03')),
+    move('p2', 'lp', 'client_review', 'live', at('2026-11-04')),
+    move('p3', 'lp', 'client_review', 'live', at('2026-11-05')),
+    move('p4', 'lp', 'client_review', 'live', at('2026-11-06')),
+  ], [
+    project('p1', null, null, { lp_stage: 'live', lp_url: 'https://x.com/1', due_date: '2026-11-03' }),
+    project('p2', 'ana', null), project('p3', 'ben', null), project('p4', 'left-the-team', null),
+  ])
+  assert.deepEqual(facts.lp.unassigned, [{ day: '2026-11-03', cardId: 'p1' }])
+
+  const hidden = new Set(['ben'])
+  const rows = buildRows({ facts, track: 'lp', range: ALL, previous: null, names, hidden })
+  assert.deepEqual(rows.map(r => r.name), ['Ana'])
+  // Hiding someone is a choice, not missing data; a deleted account is.
+  assert.deepEqual(coverage(facts, 'lp', ALL, names, hidden), { estimated: 0, unassigned: 1, formerAccounts: 1 })
+})
+
+test('in flight: assigned, past the brief, not finished', () => {
+  const projects = [
+    project('p1', 'ana', 'ben', { lp_stage: 'client_review', creatives_stage: 'in_progress' }),
+    project('p2', 'ana', null, { lp_stage: 'revisions' }),
+    project('p3', 'ana', null, { lp_stage: 'brief' }),          // not started
+    project('p4', 'ana', null, { lp_stage: 'ready' }),          // finished
+    project('p5', 'ana', null, { lp_stage: 'client_review', is_complete: true }), // archived
+    project('p6', null, null, { lp_stage: 'in_progress' }),     // nobody's
+  ]
+  assert.deepEqual([...inFlightByEditor(projects, 'lp')], [['ana', { total: 2, withClient: 1 }]])
+  assert.deepEqual([...inFlightByEditor(projects, 'creative')], [['ben', { total: 1, withClient: 0 }]])
+
+  const facts = computeFacts([move('p4', 'lp', 'client_review', 'ready', at('2026-11-03'))], projects)
+  const [row] = buildRows({ facts, track: 'lp', range: ALL, previous: null, names, inFlight: inFlightByEditor(projects, 'lp') })
+  assert.deepEqual([row.shipped, row.inFlight, row.withClient], [1, 2, 1])
+})
+
 test('leaders need three samples for speed and first-pass', () => {
-  const base = { rank: 1, shippedBefore: null, assets: null, internalClean: 0, internalOf: 0 }
+  const base = { rank: 1, shippedBefore: null, assets: null, internalClean: 0, internalOf: 0, inFlight: 0, withClient: 0 }
   const rows = [
     { ...base, id: 'ana', name: 'Ana', shipped: 5, buildMedianMs: 30 * HOUR, buildCount: 4, revisionMedianMs: 2 * HOUR, revisionCount: 2, firstPass: 3, firstPassOf: 4 },
     { ...base, id: 'ben', name: 'Ben', shipped: 3, buildMedianMs: 10 * HOUR, buildCount: 3, revisionMedianMs: 5 * HOUR, revisionCount: 3, firstPass: 3, firstPassOf: 3 },

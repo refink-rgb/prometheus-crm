@@ -31,6 +31,13 @@ export interface LbProject {
   id: string
   lp_editor_id: string | null
   creative_editor_id: string | null
+  lp_stage: string | null
+  creatives_stage: string | null
+  is_complete: boolean
+  /** Launch date. Dates a finished track the log never saw ship. */
+  due_date: string | null
+  /** Tells a project with a landing page from a creatives-only one. */
+  lp_url: string | null
 }
 
 /** Stages where the work has left the editor's desk. 'done' is the pre-August
@@ -74,6 +81,9 @@ export interface ShipCredit extends Credit {
   clientReviewed: boolean
   /** Times the client sent it back before it shipped. */
   clientRounds: number
+  /** The log never saw this track ship: it was finished before stage tracking
+   *  began, so it is dated by the project's launch date instead. */
+  estimated?: boolean
 }
 export interface WorkCredit extends Credit { ms: number }
 export interface InternalCredit extends Credit { changeRequests: number }
@@ -84,6 +94,8 @@ export interface TrackFacts {
   revisions: WorkCredit[]
   /** LP only: one per page sent to the client through the internal review flow. */
   internal: InternalCredit[]
+  /** Finished work nobody can be credited for: no editor was assigned. */
+  unassigned: Array<{ day: string; cardId: string }>
 }
 
 export interface LeaderboardFacts {
@@ -93,9 +105,10 @@ export interface LeaderboardFacts {
   firstEventDay: string | null
 }
 
-const emptyTrack = (): TrackFacts => ({ ships: [], builds: [], revisions: [], internal: [] })
+const emptyTrack = (): TrackFacts => ({ ships: [], builds: [], revisions: [], internal: [], unassigned: [] })
 
-export function computeFacts(eventsIn: LbEvent[], projects: LbProject[]): LeaderboardFacts {
+/** `today` (Eastern) caps the date given to finished work the log never saw. */
+export function computeFacts(eventsIn: LbEvent[], projects: LbProject[], today?: string): LeaderboardFacts {
   const events = [...eventsIn].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const facts: LeaderboardFacts = {
     lp: emptyTrack(),
@@ -121,6 +134,11 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[]): Leader
       stageEvents.set(key, list)
     }
   }
+
+  // A creatives-only project still drags its empty LP track across the board.
+  // That is not a landing page nobody was credited for.
+  const isRealTrack = (p: LbProject, track: LbTrack) => track === 'creative' || !!p.lp_url
+  const shipSeen = new Set<string>()
 
   const editorAt = (cardId: string, track: LbTrack, atMs: number): string | null => {
     const list = assignments.get(`${cardId}:${track}`)
@@ -176,8 +194,15 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[]): Leader
         if (to === 'client_review') clientReviewed = true
         if (SHIPPED.has(to) && !shipped) {
           shipped = true // a reopened track that ships again is not a second project
+          shipSeen.add(key)
           const editorId = editorAt(cardId, track, at)
-          if (editorId) out.ships.push({ editorId, day: easternDateOf(e.created_at), cardId, clientReviewed, clientRounds })
+          const day = easternDateOf(e.created_at)
+          if (editorId) {
+            out.ships.push({ editorId, day, cardId, clientReviewed, clientRounds })
+          } else {
+            const p = projectById.get(cardId)
+            if (p && isRealTrack(p, track)) out.unassigned.push({ day, cardId })
+          }
         }
       }
     }
@@ -208,6 +233,26 @@ export function computeFacts(eventsIn: LbEvent[], projects: LbProject[]): Leader
     }
     const editorId = editorAt(e.card_id, 'lp', sentAt)
     if (editorId) facts.lp.internal.push({ editorId, day: easternDateOf(e.created_at), cardId: e.card_id, changeRequests })
+  }
+
+  // Finished work the log never saw ship: everything from before stage tracking
+  // began, plus anything moved while event logging was off. Who did it is known
+  // (the assigned editor); when is not, so it lands on the launch date. It
+  // counts as shipped and carries no speed or approval data.
+  for (const p of projects) {
+    if (!p.due_date) continue
+    const day = today && p.due_date > today ? today : p.due_date
+    for (const track of ['lp', 'creative'] as const) {
+      if (shipSeen.has(`${p.id}:${track}`)) continue
+      const stage = track === 'lp' ? p.lp_stage : p.creatives_stage
+      if (!p.is_complete && !SHIPPED.has(stage ?? '')) continue
+      const editorId = track === 'lp' ? p.lp_editor_id : p.creative_editor_id
+      if (editorId) {
+        facts[track].ships.push({ editorId, day, cardId: p.id, clientReviewed: false, clientRounds: 0, estimated: true })
+      } else if (isRealTrack(p, track)) {
+        facts[track].unassigned.push({ day, cardId: p.id })
+      }
+    }
   }
 
   return facts
@@ -288,6 +333,11 @@ export interface LbRow {
   shipped: number
   /** Shipped in the comparison period; null when there is none. */
   shippedBefore: number | null
+  /** Assigned right now and past the brief, but not yet Ready or Live. A
+   *  snapshot of today, whatever period is showing. */
+  inFlight: number
+  /** The part of inFlight that is waiting on the client. */
+  withClient: number
   /** Creative track: creatives on the projects shipped. Null when not loaded. */
   assets: number | null
   buildMedianMs: number | null
@@ -309,6 +359,47 @@ function median(values: number[]): number | null {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
 }
 
+export type InFlight = Map<string, { total: number; withClient: number }>
+
+const IN_FLIGHT = new Set(['in_progress', 'internal_review', 'client_review', 'revisions'])
+
+/** Work each editor is carrying today on a track: built or being built, not
+ *  yet finished. This is what separates "shipped 12" from "worked on 26". */
+export function inFlightByEditor(projects: LbProject[], track: LbTrack): InFlight {
+  const out: InFlight = new Map()
+  for (const p of projects) {
+    if (p.is_complete) continue
+    const editorId = track === 'lp' ? p.lp_editor_id : p.creative_editor_id
+    const stage = (track === 'lp' ? p.lp_stage : p.creatives_stage) ?? ''
+    if (!editorId || !IN_FLIGHT.has(stage)) continue
+    const e = out.get(editorId) ?? { total: 0, withClient: 0 }
+    e.total++
+    if (stage === 'client_review') e.withClient++
+    out.set(editorId, e)
+  }
+  return out
+}
+
+/** What the board leaves out or estimates in a period, so a short count is
+ *  explained on the page rather than guessed at. */
+export interface LbCoverage {
+  /** Counted as shipped on their launch date: finished before stage tracking. */
+  estimated: number
+  /** Finished, but no editor was assigned, so nobody is credited. */
+  unassigned: number
+  /** Credited to an account that no longer exists. */
+  formerAccounts: number
+}
+
+export function coverage(facts: LeaderboardFacts, track: LbTrack, range: DateRange, names: Map<string, string>, hidden?: Set<string>): LbCoverage {
+  const ships = facts[track].ships.filter(s => within(s.day, range))
+  return {
+    estimated: ships.filter(s => s.estimated && names.has(s.editorId) && !hidden?.has(s.editorId)).length,
+    unassigned: facts[track].unassigned.filter(u => within(u.day, range)).length,
+    formerAccounts: ships.filter(s => !names.has(s.editorId)).length,
+  }
+}
+
 /** Shipped project ids on a track in a range: what the asset count is read for. */
 export function shippedCardIds(facts: LeaderboardFacts, track: LbTrack, range: DateRange): string[] {
   return [...new Set(facts[track].ships.filter(s => within(s.day, range)).map(s => s.cardId))]
@@ -323,19 +414,24 @@ export function buildRows(args: {
   names: Map<string, string>
   /** project id → creatives on it. Omit to leave the column out. */
   assetCounts?: Map<string, number> | null
+  /** Profile ids kept off the board. */
+  hidden?: Set<string>
+  /** From inFlightByEditor. Filled in for people already on the board. */
+  inFlight?: InFlight
 }): LbRow[] {
-  const { facts, track, range, previous, names, assetCounts } = args
+  const { facts, track, range, previous, names, assetCounts, hidden, inFlight } = args
   const t = facts[track]
 
   type Acc = Omit<LbRow, 'rank' | 'buildMedianMs' | 'revisionMedianMs' | 'buildCount' | 'revisionCount'> & { builds: number[]; revisions: number[] }
   const acc = new Map<string, Acc>()
   const get = (id: string): Acc | null => {
     const name = names.get(id)
-    if (!name) return null
+    if (!name || hidden?.has(id)) return null
     let a = acc.get(id)
     if (!a) {
       a = {
         id, name, shipped: 0, shippedBefore: previous ? 0 : null, assets: assetCounts ? 0 : null,
+        inFlight: inFlight?.get(id)?.total ?? 0, withClient: inFlight?.get(id)?.withClient ?? 0,
         firstPass: 0, firstPassOf: 0, internalClean: 0, internalOf: 0, builds: [], revisions: [],
       }
       acc.set(id, a)

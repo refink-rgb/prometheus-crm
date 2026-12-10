@@ -9,20 +9,31 @@ import type { createClient } from '@/lib/supabase/server'
 import { paged } from '@/lib/dashboard/load'
 import { profileName, type Profile } from '@/lib/types'
 import {
-  buildRows, computeFacts, periodInfo, shippedCardIds,
-  type LbEvent, type LbPeriod, type LbProject, type LbRow, type LbTrack, type PeriodInfo,
+  buildRows, computeFacts, coverage, inFlightByEditor, periodInfo, shippedCardIds,
+  type LbCoverage, type LbEvent, type LbPeriod, type LbProject, type LbRow, type LbTrack, type PeriodInfo,
 } from './leaderboard'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
 export interface LeaderboardData {
   rows: LbRow[]
+  /** What this period's counts estimate or leave out. */
+  coverage: LbCoverage
   period: PeriodInfo
   /** Eastern date of the first logged event: where "All time" starts. */
   since: string | null
   /** Set when the event log could not be read; the board is empty then. */
   error: string | null
 }
+
+// Who is left off the board: anyone whose CRM access has been turned off
+// (profiles.can_edit = false), so a teammate who leaves drops out when they are
+// deactivated, with no code change.
+function hiddenIds(profiles: Profile[]): Set<string> {
+  return new Set(profiles.filter(p => !p.can_edit).map(p => p.id))
+}
+
+const NO_COVERAGE: LbCoverage = { estimated: 0, unassigned: 0, formerAccounts: 0 }
 
 // Ids travel in the query string, so keep each request's list short.
 const ID_CHUNK = 60
@@ -68,17 +79,19 @@ export async function loadLeaderboard(
         .range(from, to)),
     paged<LbProject>((from, to) =>
       supabase.from('projects')
-        .select('id, lp_editor_id, creative_editor_id')
+        .select('id, lp_editor_id, creative_editor_id, lp_stage, creatives_stage, is_complete, due_date, lp_url')
         .order('id')
         .range(from, to)),
   ])
 
   if (eventsRes.error) {
     console.error('[leaderboard] event read failed:', eventsRes.error.message)
-    return { rows: [], period, since: null, error: eventsRes.error.message }
+    return { rows: [], coverage: NO_COVERAGE, period, since: null, error: eventsRes.error.message }
   }
 
-  const facts = computeFacts(eventsRes.rows, projectsRes.rows)
+  const facts = computeFacts(eventsRes.rows, projectsRes.rows, opts.today)
+  const names = new Map(profiles.map(p => [p.id, profileName(p)]))
+  const hidden = hiddenIds(profiles)
   const assetCounts = opts.track === 'creative'
     ? await creativeCounts(supabase, shippedCardIds(facts, 'creative', period.range))
     : null
@@ -88,9 +101,17 @@ export async function loadLeaderboard(
     track: opts.track,
     range: period.range,
     previous: period.previous,
-    names: new Map(profiles.map(p => [p.id, profileName(p)])),
+    names,
     assetCounts,
+    hidden,
+    inFlight: inFlightByEditor(projectsRes.rows, opts.track),
   })
 
-  return { rows, period, since: facts.firstEventDay, error: null }
+  return {
+    rows,
+    coverage: coverage(facts, opts.track, period.range, names, hidden),
+    period,
+    since: facts.firstEventDay,
+    error: null,
+  }
 }

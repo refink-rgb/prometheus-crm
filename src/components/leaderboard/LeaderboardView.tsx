@@ -145,6 +145,8 @@ export default function LeaderboardView({ data, period, track, viewerId }: {
   const { rows } = data
   const isLp = track === 'lp'
   const unit = (n: number) => (isLp ? (n === 1 ? 'page' : 'pages') : (n === 1 ? 'project' : 'projects'))
+  const things = (n: number) => (isLp ? (n === 1 ? 'landing page' : 'landing pages') : (n === 1 ? 'creative project' : 'creative projects'))
+  const cov = data.coverage
   const href = (t: LbTrack, p: LbPeriod) => `/leaderboard?track=${t}&period=${p}`
   const showCreatives = !isLp && rows.some(r => r.assets !== null)
   const showChange = data.period.previous !== null
@@ -157,6 +159,7 @@ export default function LeaderboardView({ data, period, track, viewerId }: {
     { label: 'Shipped', align: 'right' },
     ...(showCreatives ? [{ label: 'Creatives', align: 'right' as const, title: 'Creatives on the projects shipped' }] : []),
     ...(showChange ? [{ label: 'Change', align: 'right' as const, title: `Shipped, compared with ${data.period.previousLabel}` }] : []),
+    { label: 'In flight now', align: 'right' as const, title: 'Assigned today and past the brief, but not yet Ready or Live' },
     { label: 'Build time', title: 'Median time from In Progress to the first hand-off for review' },
     { label: 'Revision turnaround', title: 'Median time from being sent back to handing it back' },
     { label: 'Client approved first time', title: 'Shipped without the client sending it back' },
@@ -242,7 +245,7 @@ export default function LeaderboardView({ data, period, track, viewerId }: {
       </div>
 
       <SectionTitle title="Everyone" subtitle="Ordered by shipped work. Speed and approval figures in grey rest on fewer than three results." />
-      <div style={{ background: 'var(--surface-1)', border: '1px solid var(--border)', borderRadius: 12, marginBottom: 'var(--space-6)', overflowX: 'auto' }}>
+      <div style={{ background: 'var(--surface-1)', border: '1px solid var(--border)', borderRadius: 12, marginBottom: 'var(--space-3)', overflowX: 'auto' }}>
         {rows.length === 0 ? (
           <div style={{ padding: 'var(--space-3) var(--space-5)' }}>
             <Empty>No {isLp ? 'landing page' : 'creative'} work was logged in this period.</Empty>
@@ -280,6 +283,11 @@ export default function LeaderboardView({ data, period, track, viewerId }: {
                         {r.shippedBefore === null ? <Dash /> : <Change now={r.shipped} before={r.shippedBefore} />}
                       </td>
                     )}
+                    <td style={{ ...cell, textAlign: 'right' }}>
+                      {r.inFlight === 0 ? <Dash /> : (
+                        <Stat value={String(r.inFlight)} basis={r.withClient > 0 ? `${r.withClient} with client` : 'none with client'} />
+                      )}
+                    </td>
                     <td style={cell}>
                       {r.buildMedianMs === null ? <Dash /> : (
                         <Stat value={formatWorkingTime(r.buildMedianMs)} basis={`${r.buildCount} ${r.buildCount === 1 ? 'build' : 'builds'}`} thin={r.buildCount < MIN_SAMPLE} />
@@ -310,9 +318,30 @@ export default function LeaderboardView({ data, period, track, viewerId }: {
         )}
       </div>
 
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 'var(--space-6)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+        {cov.estimated > 0 && (
+          <div>
+            <strong style={{ color: 'var(--text-primary)' }}>{cov.estimated}</strong> of the shipped {things(cov.estimated)} above {cov.estimated === 1 ? 'was' : 'were'} finished
+            before stage tracking began{data.since ? ` on ${longDate(data.since)}` : ''}. {cov.estimated === 1 ? 'It is' : 'They are'} counted on the launch date and {cov.estimated === 1 ? 'has' : 'have'} no speed or approval figures.
+          </div>
+        )}
+        {cov.unassigned > 0 && (
+          <div>
+            <strong style={{ color: 'var(--text-primary)' }}>{cov.unassigned}</strong> more finished {things(cov.unassigned)} in this period {cov.unassigned === 1 ? 'is' : 'are'} not
+            counted because no {isLp ? 'LP' : 'creative'} editor is assigned. Assign the editor on the project and it will count.
+          </div>
+        )}
+        {cov.formerAccounts > 0 && (
+          <div>
+            <strong style={{ color: 'var(--text-primary)' }}>{cov.formerAccounts}</strong> more {cov.formerAccounts === 1 ? 'was' : 'were'} done by accounts that have since been removed.
+          </div>
+        )}
+      </div>
+
       <Panel title="How this is counted" subtitle={data.since ? `From the pipeline's stage history, which starts ${longDate(data.since)}.` : "From the pipeline's stage history."}>
         <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-          <li><strong style={{ color: 'var(--text-primary)' }}>Shipped</strong>: counted once, the first time {isLp ? 'a landing page reaches' : 'a project\'s creatives reach'} Ready or Live, and credited to whoever was assigned at that moment.</li>
+          <li><strong style={{ color: 'var(--text-primary)' }}>Shipped</strong>: counted once, the first time {isLp ? 'a landing page reaches' : 'a project\'s creatives reach'} Ready or Live, and credited to whoever was assigned at that moment. Work finished before stage tracking began is counted on its launch date.</li>
+          <li><strong style={{ color: 'var(--text-primary)' }}>In flight now</strong>: what each person is carrying today, started but not yet Ready or Live. It is a snapshot, so it does not change with the period. Shipped plus in flight is everything they have worked on.</li>
           <li><strong style={{ color: 'var(--text-primary)' }}>Build time</strong>: from the move to In Progress until the first hand-off to review. The median, so one slow project does not drag the figure.</li>
           <li><strong style={{ color: 'var(--text-primary)' }}>Revision turnaround</strong>: from the moment work is sent back, by the client or by internal review, until it is handed back.</li>
           <li><strong style={{ color: 'var(--text-primary)' }}>Client approved first time</strong>: of the work that went through Client Review, the share that shipped without the client sending it back.</li>
