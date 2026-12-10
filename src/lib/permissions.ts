@@ -43,11 +43,12 @@ export function canViewCapacity(email: string | undefined | null): boolean {
   return !!email && CAPACITY_REVIEWERS.includes(email.toLowerCase())
 }
 
-// The team leaderboard at /leaderboard. It opens to capacity reviewers first so
-// the numbers can be checked against what people actually shipped before the
-// team is ranked by them. Set this to true to show it to everyone with CRM
-// access (the (app) layout already turns away anyone without can_edit).
-const LEADERBOARD_OPEN_TO_TEAM = false
+// The team leaderboard at /leaderboard. Open to everyone with CRM access since
+// 2026-12-10 (Omkar): it started with capacity reviewers only, while the numbers
+// were checked against what people had actually sent and shipped. The (app)
+// layout already turns away anyone without can_edit. Set this back to false to
+// return it to capacity reviewers.
+const LEADERBOARD_OPEN_TO_TEAM = true
 
 export function canViewLeaderboard(email: string | undefined | null): boolean {
   return LEADERBOARD_OPEN_TO_TEAM ? !!email : canViewCapacity(email)
