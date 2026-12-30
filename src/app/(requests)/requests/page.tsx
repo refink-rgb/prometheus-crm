@@ -23,7 +23,7 @@ export default async function RequestsPage() {
   // Whose move it is: mine first, so nobody has to scan the list for their name.
   const mine = (r: Row) => {
     const turn = STATUSES[r.status].turn
-    return turn === 'maker' ? me.isMaker && (r.maker_id === me.id || (!r.maker_id && r.strategist_id !== me.id)) : turn === 'strategist' && r.strategist_id === me.id
+    return turn === 'maker' ? me.isMaker && (r.maker_id === me.id || (!r.maker_id && r.strategist_id !== me.id)) : turn === 'lead' ? r.lead_id === me.id : turn === 'strategist' && r.strategist_id === me.id
   }
   const open = list.rows.filter(r => r.status !== 'done')
   const groups = [
@@ -38,12 +38,12 @@ export default async function RequestsPage() {
     const st = STATUSES[r.status], total = r.ad_count ?? 0
     const inBrief = r.status === 'brief' || r.status === 'brief_review'
     const [done, of, what] = inBrief ? [r.conceptsApproved, r.concepts, 'concepts approved'] : [r.approved, total, 'ads approved']
-    const who = st.turn === 'strategist' ? people.names[r.strategist_id ?? ''] : st.turn === 'maker' ? people.names[r.maker_id ?? ''] : null
+    const who = st.turn === 'strategist' ? people.names[r.strategist_id ?? ''] : st.turn === 'maker' ? people.names[r.maker_id ?? ''] : st.turn === 'lead' ? people.names[r.lead_id ?? ''] : null
     const late = r.due_date && r.status !== 'done' && r.due_date < today
     return (
       <Link key={r.id} href={`/requests/${r.id}`} className={s.req}>
         <span><b>{r.brand.name}</b><br /><span className={s.mu}>{r.title || 'No name yet'}</span></span>
-        <span className={s.col} style={{ gap: 5 }}><span><b>{st.label}</b>{st.turn && <span className={s.mu}>{`, ${who ?? 'nobody picked yet'}`}</span>}</span>
+        <span className={s.col} style={{ gap: 5 }}><span><b>{st.label}</b>{st.turn && st.turn !== 'client' && <span className={s.mu}>{`, ${who ?? 'nobody picked yet'}`}</span>}</span>
           {r.status !== 'draft' && of > 0 && <><span className={s.bar} aria-hidden><i style={{ width: `${Math.round((done / of) * 100)}%` }} /></span><span className={`${s.mu} ${s.sm}`}>{done} of {of} {what}</span></>}</span>
         <span className={late ? s.bad : s.mu}>{r.due_date ? `${late ? 'Late: ' : 'By '}${day(r.due_date)}` : ''}</span>
       </Link>

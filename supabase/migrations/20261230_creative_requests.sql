@@ -1,5 +1,7 @@
 -- Creative requests: one place where a strategist asks for static ads, approves
--- the brief, reviews the ads and downloads them.
+-- the brief, reviews the ads and downloads them. Ads are checked by the client
+-- lead, then the strategist, then the client approves the whole batch at once.
+-- Clients sign in too: run 20261230b_client_accounts.sql after this one.
 --
 --   profiles.is_strategist     may use Requests without the rest of the CRM.
 --                              can_edit people have Requests already.
@@ -7,6 +9,7 @@
 --                              brand can have several, and a request picks one.
 --   brand_products             products with photos and selling points, saved on
 --                              the brand so they are written once.
+--   brand_request_owners       who is getting a brand file we still miss
 --   creative_requests          one job: the form's answers and where the job is
 --   creative_request_concepts  one idea in the brief, with an A and a B version
 --   creative_request_questions what the maker needs decided before making ads
@@ -58,13 +61,23 @@ CREATE TABLE IF NOT EXISTS public.brand_products (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS brand_products_name_uniq ON public.brand_products (brand_id, lower(btrim(name)));
 
+-- No request can start until the brand has its guidelines, DNA, logo and product
+-- photos. This says who is getting a missing one: a person, or 'client'.
+CREATE TABLE IF NOT EXISTS public.brand_request_owners (
+  brand_id   UUID NOT NULL REFERENCES public.brands(id) ON DELETE CASCADE,
+  item       TEXT NOT NULL CHECK (length(item) BETWEEN 1 AND 40),
+  owner      TEXT NOT NULL CHECK (length(owner) BETWEEN 1 AND 40),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (brand_id, item)
+);
+
 -- ── the job ──────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.creative_requests (
   id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   brand_id       UUID NOT NULL REFERENCES public.brands(id) ON DELETE CASCADE,
   title          TEXT NOT NULL DEFAULT '' CHECK (length(title) <= 200),
   status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN (
-    'draft', 'brief', 'brief_review', 'making', 'ads_review', 'done')),
+    'draft', 'brief', 'brief_review', 'making', 'lead_review', 'ads_review', 'client_review', 'done')),
   -- The form as the strategist left it.
   answers        JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(answers) = 'object'),
   -- Audience, tone and products copied in when it is sent, so editing them on
@@ -76,11 +89,17 @@ CREATE TABLE IF NOT EXISTS public.creative_requests (
   file_prefix    TEXT,
   strategist_id  UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   maker_id       UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  -- The client lead checks the ads before the strategist does. A person, not a role.
+  lead_id        UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   current_round  INTEGER NOT NULL DEFAULT 1 CHECK (current_round >= 1),
   sent_at        TIMESTAMPTZ,
   brief_sent_at  TIMESTAMPTZ,
   brief_approved_at TIMESTAMPTZ,
   ads_sent_at    TIMESTAMPTZ,
+  -- When the client lead passed this round on to the strategist.
+  lead_passed_at TIMESTAMPTZ,
+  -- The client says yes to the whole batch. A name: clients have no profile.
+  client_approved_by TEXT,
   done_at        TIMESTAMPTZ,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -143,9 +162,14 @@ CREATE TABLE IF NOT EXISTS public.creative_request_rounds (
   round       INTEGER NOT NULL CHECK (round >= 1),
   -- [{ "q": "Are the words right?", "pass": true, "note": "..." }]
   checks      JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(checks) = 'array'),
+  -- Three people look at an ad, in this order. Each answer is kept on its own.
+  lead_review TEXT CHECK (lead_review IS NULL OR lead_review IN ('ok', 'fix')),
+  lead_reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   review      TEXT CHECK (review IS NULL OR review IN ('ok', 'fix')),
   reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   reviewed_at TIMESTAMPTZ,
+  -- Set only when the client sends this ad back. Their yes is for the whole batch.
+  client_review TEXT CHECK (client_review IS NULL OR client_review = 'fix'),
   UNIQUE (ad_id, round)
 );
 CREATE INDEX IF NOT EXISTS creative_request_rounds_req_idx ON public.creative_request_rounds (request_id, round);
@@ -171,6 +195,10 @@ CREATE TABLE IF NOT EXISTS public.creative_request_comments (
   body        TEXT NOT NULL CHECK (length(btrim(body)) BETWEEN 1 AND 4000),
   author_id   UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   author_name TEXT NOT NULL,
+  -- The spot a client marked on the picture: { "size": "4:5", "x": 0.5, "y": 0.5 }
+  pin         JSONB,
+  -- Written by the client. Only these are ever shown back to the client.
+  from_client BOOLEAN NOT NULL DEFAULT FALSE,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (concept_id IS NULL OR round_id IS NULL)
 );
@@ -182,7 +210,7 @@ CREATE INDEX IF NOT EXISTS creative_request_comments_req_idx ON public.creative_
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['brand_request_options', 'brand_products', 'creative_requests',
+  FOREACH t IN ARRAY ARRAY['brand_request_options', 'brand_products', 'brand_request_owners', 'creative_requests',
     'creative_request_concepts', 'creative_request_questions', 'creative_request_ads',
     'creative_request_rounds', 'creative_request_files', 'creative_request_comments'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);

@@ -138,3 +138,22 @@
 .passfail button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-muted); font-weight: 700; }
 .cm { border-top: 1px solid var(--border); padding: 9px 0; }
 .end { position: sticky; bottom: 0; background: var(--background); border-top: 1px solid var(--border); padding: 14px 0; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.pinned { position: relative; }
+.pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 3px solid #fff; background: var(--danger); box-shadow: 0 0 0 2px rgba(0,0,0,.45); pointer-events: none; }
+
+/* the client's rules stay in view beside the ads; on a narrow screen they come first */
+.withRules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.withRules > aside { order: -1; min-width: 0; }
+@media (min-width: 1280px) {
+  .page:has(.withRules) { max-width: 1500px; }
+  .withRules { grid-template-columns: minmax(0, 1fr) 280px; align-items: start; }
+  .withRules > aside { order: 0; position: sticky; top: 12px; max-height: calc(100vh - 110px); overflow-y: auto; }
+}
+
+/* the client's dashboard */
+.track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; list-style: none; padding: 0; margin: 0; }
+.track li { border-top: 5px solid var(--border); padding-top: 6px; color: var(--text-secondary); font-size: var(--text-base); }
+.track li[data-on=true] { border-color: var(--success); }
+.track li[aria-current] { color: var(--text-primary); font-weight: 700; border-color: var(--accent); }
+@media (max-width: 720px) { .track li:not([aria-current]) { font-size: 0; } .track li[aria-current] { white-space: nowrap; overflow: visible; } }
+.step:disabled { opacity: .5; cursor: not-allowed; }

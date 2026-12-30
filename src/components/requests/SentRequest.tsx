@@ -1,4 +1,4 @@
-import { describeAds, inSentence, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
+import { describeAds, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
 import type { RequestRow } from '@/lib/requests/server'
 import Zoom from './Zoom'
 import s from './requests.module.css'
@@ -19,7 +19,6 @@ export default function SentRequest({ request, answers: a, snapshot }: { request
   ]
   return (
     <div className={s.col16}>
-      {!!snapshot?.waiting.length && <div className={`${s.box} ${s.boxBad}`}><b>Still missing when this was sent:</b> {snapshot.waiting.map(inSentence).join(', ')}. The strategist is getting it.</div>}
       <table className={s.words}><tbody>{rows.filter(r => r[1]).map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td className={s.pre}>{v}</td></tr>)}</tbody></table>
       <h2>Products</h2>
       {snapshot?.products.map(p => <article key={p.id} className={s.prod}>

@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { getCachedUser } from '@/lib/supabase/server'
 import { canEdit } from '@/lib/permissions'
 import { requestUser } from '@/lib/requests/access'
+import { clientUser } from '@/lib/requests/client-access'
 import AppShell from '@/components/AppShell'
 import RequestsShell from '@/components/requests/RequestsShell'
 import AccessRestricted from '@/components/AccessRestricted'
@@ -15,6 +16,7 @@ import AccessRestricted from '@/components/AccessRestricted'
 export default async function RequestsLayout({ children }: { children: React.ReactNode }) {
   const user = await getCachedUser()
   if (!user) redirect('/login')
+  if (await clientUser()) redirect('/client')
   if (await canEdit(user.email)) return <AppShell>{children}</AppShell>
   if (await requestUser()) return <RequestsShell email={user.email ?? null}>{children}</RequestsShell>
   return <AccessRestricted email={user.email} />

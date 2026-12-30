@@ -1,14 +1,14 @@
 'use client'
 import { useState } from 'react'
 import { adCode, adFileName, approvedRound, type Ad, type Concept, type Size } from '@/lib/requests/model'
-import { Pics } from './Ads'
+import Pics from './Pics'
 import { Pictures, Words } from './Brief'
 import s from './requests.module.css'
 
 const extOf = (path: string) => path.split('.').pop() ?? 'jpg'
 
-/** The newest approved version of every ad, named and ready to download, then what the brief asked for beside what was made. */
-export default function FinalAds({ ads, concepts, sizes, prefix }: { ads: Ad[]; concepts: Concept[]; sizes: Size[]; prefix: string }) {
+/** The newest approved version of every ad, ready to download once the client says yes, then what the brief asked for beside what was made. */
+export default function FinalAds({ ads, concepts, sizes, prefix, approved }: { ads: Ad[]; concepts: Concept[]; sizes: Size[]; prefix: string; approved: boolean }) {
   const [state, setState] = useState('')
   const [busy, setBusy] = useState(false)
   const done = ads.map(ad => ({ ad, r: approvedRound(ad) })).filter((x): x is { ad: Ad; r: NonNullable<typeof x.r> } => !!x.r)
@@ -39,17 +39,17 @@ export default function FinalAds({ ads, concepts, sizes, prefix }: { ads: Ad[]; 
     setBusy(false)
   }
   if (!done.length) return <p className={s.mu}>Approved ads appear here.</p>
-  const all = done.length === ads.length
+  const all = approved && done.length === ads.length
   return (
     <div className={s.col16}>
-      <div className={s.spread}><p>{done.length} of {ads.length} ads approved.</p><div className={s.rowx}><span role="status" className={s.mu}>{state}</span><button type="button" className="btn-primary" disabled={busy} onClick={() => void zip()}>{busy ? 'Downloading…' : `Download all ${files.length} files`}</button></div></div>
+      <div className={s.spread}><p>{approved ? `${done.length} of ${ads.length} ads approved.` : `${done.length} of ${ads.length} ads passed our two checks. You can download them once the client approves.`}</p>{approved && <div className={s.rowx}><span role="status" className={s.mu}>{state}</span><button type="button" className="btn-primary" disabled={busy} onClick={() => void zip()}>{busy ? 'Downloading…' : `Download all ${files.length} files`}</button></div>}</div>
       <div className={s.finals}>{done.map(({ ad, r }) => <article key={ad.id} className={`card ${s.col}`} style={{ padding: 16 }}>
         <h3>{adCode(ad.n, ad.version)}</h3><Pics files={r.files} sizes={sizes} code={adCode(ad.n, ad.version)} />
-        {r.files.map(f => { const name = `${adFileName(prefix, ad.n, ad.version, f.size)}.${extOf(f.path)}`; return <a key={f.size} className={s.link} href={`${f.url}?download=${encodeURIComponent(name)}`} download={name} style={{ overflowWrap: 'anywhere' }}>{name}</a> })}
+        {approved && r.files.map(f => { const name = `${adFileName(prefix, ad.n, ad.version, f.size)}.${extOf(f.path)}`; return <a key={f.size} className={s.link} href={`${f.url}?download=${encodeURIComponent(name)}`} download={name} style={{ overflowWrap: 'anywhere' }}>{name}</a> })}
       </article>)}</div>
       <section className={s.col16} id="output" style={{ marginTop: 16 }}>
         <h2>Output brief</h2>
-        {!all ? <p className={s.mu}>Once every ad is approved, the brief appears here next to the ads made from it.</p> : concepts.map(c => <article key={c.id} className={`card ${s.col16}`}>
+        {!all ? <p className={s.mu}>Once the client approves every ad, the brief appears here next to the ads made from it.</p> : concepts.map(c => <article key={c.id} className={`card ${s.col16}`}>
           <div><h3>Concept {c.n}. {c.name}</h3><p className={s.mu}>{c.why}</p></div>
           <div className={s.cmp}><div className={s.col}><h4>The brief</h4><Pictures c={c} /></div>
             <div className={s.col}><h4>What we made</h4>{done.filter(x => x.ad.concept_id === c.id).map(({ ad, r }) => <Pics key={ad.id} files={r.files} sizes={sizes} code={adCode(ad.n, ad.version)} />)}</div></div>

@@ -3,9 +3,9 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
   adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, readAnswers, readChecks,
-  requestMissing, reviewMissing, roundReady, sizeOf, type Answers, type Product,
+  requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
 } from './model'
-import { brandReadiness, gapsToDecide } from './readiness'
+import { brandReadiness, mustHave } from './readiness'
 
 test('20 ads are 10 concepts in A and B; an odd number ends on a single version', () => {
   assert.equal(conceptPlan(20).length, 10)
@@ -40,12 +40,13 @@ test('the size comes from the shape of the picture', () => {
 
 const product: Product = { id: 'p', name: 'Shoe', url: null, price: null, photos: ['https://x.test/a.jpg'], points: [{ feature: 'Leather', benefit: 'Lasts' }] }
 const ctx = { gaps: [], products: [product], options: [{ id: 'a', kind: 'audience' as const, name: 'A', body: '' }, { id: 't', kind: 'tone' as const, name: 'T', body: '' }] }
-const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', productIds: ['p'], ads: 20, due: '2027-01-05', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
+const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', angle: 'The gift that lasts', productIds: ['p'], ads: 20, due: '2027-01-05', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
 
 test('a finished form has nothing missing; each hole is named on its step', () => {
   assert.deepEqual(requestMissing(full, ctx), [])
   const steps = (a: Partial<Answers>, c = ctx) => requestMissing({ ...full, ...a }, c).map(m => m.step)
   assert.deepEqual(steps({ audienceId: 't' }), [1], 'a tone is not an audience')
+  assert.deepEqual(steps({ angle: ' ' }), [1])
   assert.deepEqual(steps({ productIds: ['gone'] }), [2])
   assert.deepEqual(steps({}, { ...ctx, products: [{ ...product, photos: [], points: [{ feature: 'Leather', benefit: '' }] }] }), [2, 2])
   assert.deepEqual(steps({ offerMode: 'offer' }), [4])
@@ -53,18 +54,17 @@ test('a finished form has nothing missing; each hole is named on its step', () =
   assert.deepEqual(steps({ ideas: [{ desc: ' ', link: '', image: '' }] }), [5, 5])
 })
 
-test('a missing brand item needs a decision', () => {
+test('nothing starts while a brand item is missing', () => {
   const c = { ...ctx, gaps: [{ key: 'logo', label: 'Logo', file: 'logo' }] }
-  assert.equal(requestMissing(full, c).length, 1)
-  assert.equal(requestMissing({ ...full, missing: { logo: 'go' } }, c).length, 0)
+  assert.deepEqual(requestMissing(full, c), [{ step: 0, text: 'Add the logo. We can’t start without it' }])
 })
 
 test('answers from the browser are cleaned', () => {
-  const a = readAnswers({ ads: 5000, sizes: ['9:16', 'x', '4:5'], picks: [{ id: '1', image: 'javascript:1' }, null, { id: '2', image: 'https://x.test/2.jpg' }], ideas: 'no', missing: { logo: 'maybe' }, confirmed: 'yes' })
+  const a = readAnswers({ ads: 5000, sizes: ['9:16', 'x', '4:5'], picks: [{ id: '1', image: 'javascript:1' }, null, { id: '2', image: 'https://x.test/2.jpg' }], ideas: 'no', confirmed: 'yes' })
   assert.equal(a.ads, null)
   assert.deepEqual(a.sizes, ['4:5', '9:16'])
   assert.deepEqual(a.picks.map(p => p.id), ['2'])
-  assert.deepEqual([a.ideas, a.missing, a.confirmed], [[], {}, false])
+  assert.deepEqual([a.ideas, a.confirmed], [[], false])
   assert.deepEqual(readAnswers(null), EMPTY_ANSWERS)
   assert.deepEqual(readAnswers({ sizes: [] }).sizes, [], 'unticking every size sticks')
 })
@@ -75,7 +75,7 @@ test('an ad is ready when every size is in and every check is answered', () => {
   assert.ok(checksDone(readChecks(yes)))
   assert.ok(!checksDone(readChecks(yes.slice(1))))
   assert.ok(!checksDone(readChecks([{ ...yes[0], pass: false }, ...yes.slice(1)])), 'a no has to say what is wrong')
-  const r = { id: '', round: 1, checks: readChecks(yes), review: null, files }
+  const r = { id: '', round: 1, checks: readChecks(yes), lead: null, review: null, reviewed_at: null, client: null, files }
   assert.ok(roundReady(r, ['4:5']))
   assert.ok(!roundReady(r, ['4:5', '9:16']))
 })
@@ -88,7 +88,7 @@ test('a logo-only DNA row does not make a brand ready', () => {
   const r = brandReadiness({ docKinds: ['guidelines', 'other'], linkKinds: ['product_images'], guidelineText: null, dna: { logo_url: 'https://x.test/l.png', primary_font: 'Pilat' }, activeRules: 0 })
   assert.equal(r.ready, false)
   assert.deepEqual(r.missing.map(i => i.key), ['dna', 'fonts', 'rules'])
-  assert.deepEqual(gapsToDecide(r).map(g => g.key), ['dna', 'fonts'])
+  assert.deepEqual(mustHave(r).map(g => g.key), ['dna'])
   assert.ok(brandReadiness({ docKinds: ['guidelines', 'logo', 'product_images'], linkKinds: [], guidelineText: null, dna: { positioning: 'x' }, activeRules: 0 }).ready, 'fonts and rules are nice to have')
 })
 
@@ -99,4 +99,20 @@ test('an ad is compared with photos of its own product, the one it was built fro
   assert.deepEqual(productPhotos('new', [mug]), { name: 'Mug', urls: ['new', 'm1', 'm2', 'm3'] })
   assert.deepEqual(productPhotos('new', [bowl, mug]), { name: '', urls: ['new'] })
   assert.deepEqual(productPhotos(null, [bowl, mug]), { name: '', urls: [] })
+})
+
+test('every ad passes both checks, and one the client sends back does so again', () => {
+  const r = (round: number, x: Partial<Round> = {}): Round => ({ id: `r${round}`, round, checks: [], lead: null, review: null, reviewed_at: null, client: null, files: [], ...x })
+  const ad = (id: string, ...rounds: Round[]): Ad => ({ id, concept_id: 'c', n: 1, version: 'A', rounds })
+  const names = (list: { ad: Ad; r: Round }[]) => list.map(x => `${x.ad.id}${x.r.round}`)
+  // The lead passed a in round 1 and sent b back. Only b returns to the lead, but the strategist has seen neither.
+  const ads = [ad('a', r(1, { lead: 'ok' })), ad('b', r(1, { lead: 'fix' }), r(2, { lead: 'ok' }))]
+  assert.deepEqual(names(toReview(ads, 'lead', 2, null)), ['b2'])
+  assert.deepEqual(names(toReview(ads, 'strategist', 2, '2027-01-02T00:00:00Z')), ['a1', 'b2'])
+  // Marked in this review: still listed. Approved in an earlier one: settled.
+  const ok = (at: string, x: Partial<Round> = {}) => ({ lead: 'ok' as const, review: 'ok' as const, reviewed_at: at, ...x })
+  const later = [ad('a', r(1, ok('2027-01-01T00:00:00Z'))), ad('b', r(1, ok('2027-01-01T00:00:00Z', { client: 'fix' })), r(2, ok('2027-01-03T00:00:00+00:00')))]
+  assert.deepEqual(names(toReview(later, 'strategist', 2, '2027-01-02T00:00:00Z')), ['b2'])
+  assert.equal(approvedRound(later[1])?.round, 2)
+  assert.equal(approvedRound(ad('b', later[1].rounds[0], r(2))), null, 'the client sent it back')
 })

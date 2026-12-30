@@ -9,11 +9,13 @@ import { conceptMissing, LAYOUTS, type Comment, type Concept, type Question } fr
 import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Sketch from './Sketch'
 import Zoom from './Zoom'
+import type { PastNote, Rule } from '@/lib/requests/rules'
+import Rules from './Rules'
 import s from './requests.module.css'
 
-interface Props { requestId: string; status: string; concepts: Concept[]; comments: Comment[]; questions: Question[]; photos: { url: string; name: string }[]; rules: string[]; canEdit: boolean; canReview: boolean }
+interface Props { requestId: string; status: string; concepts: Concept[]; comments: Comment[]; questions: Question[]; photos: { url: string; name: string }[]; said: { rules: Rule[]; past: PastNote[] }; canEdit: boolean; canReview: boolean }
 
-export default function Brief({ requestId, status, concepts, comments, questions, photos, rules, canEdit, canReview }: Props) {
+export default function Brief({ requestId, status, concepts, comments, questions, photos, said, canEdit, canReview }: Props) {
   const drafts = useDrafts(requestId)
   const editing = status === 'brief' && canEdit
   const reviewing = status === 'brief_review' && canReview
@@ -24,7 +26,7 @@ export default function Brief({ requestId, status, concepts, comments, questions
   const saving = useRef(new Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>())
   return (
     <div className={s.col16}>
-      {rules.length > 0 && <section className={s.box}><h3>The client’s rules for every ad</h3><ul>{rules.map((r, i) => <li key={i}>{r}</li>)}</ul></section>}
+      {(said.rules.length > 0 || said.past.length > 0) && <Rules {...said} />}
       <Questions {...{ requestId, questions, editing, reviewing }} />
       {concepts.map(c => editing && c.review !== 'ok'
         ? <ConceptEditor key={c.id} {...{ requestId, c, photos, comments: about(c), saving }} />

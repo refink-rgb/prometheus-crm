@@ -3,8 +3,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { brandReadiness, type Readiness, type ReadinessInput } from './readiness'
 import {
-  readAnswers, readChecks, readPhotos, readPoints, SIZES, isSize,
-  type Ad, type AdFile, type Answers, type BrandOption, type Comment, type Concept, type Product, type Question, type Size, type Snapshot, type Status,
+  readAnswers, readChecks, readPin, readPhotos, readPoints, SIZES, isSize,
+  type Ad, type AdFile, type Answers, type BrandOption, type Comment, type Concept, type Product, type Question, type Review, type Size, type Snapshot, type Status,
 } from './model'
 
 type Db = SupabaseClient
@@ -34,6 +34,8 @@ export interface BrandReady { id: string; name: string; readiness: Readiness }
 
 export async function loadBrandReadiness(db: Db, brandId?: string): Promise<BrandReady[]> {
   const mine: Record<string, string> = brandId ? { brand_id: brandId } : {}
+  // This table arrives with Requests itself, and the checklist works without it.
+  const owners = await all((a, b) => db.from('brand_request_owners').select('brand_id, item, owner').match(mine).order('brand_id').order('item').range(a, b)).catch(e => { if (isMissingTable(e)) return []; throw e })
   const [brands, docs, links, dna, rules] = await Promise.all([
     all((a, b) => db.from('brands').select('id, name, brand_guidelines').match(brandId ? { id: brandId } : { is_active: true }).order('name').order('id').range(a, b)),
     all((a, b) => db.from('brand_documents').select('brand_id, kind').match(mine).order('id').range(a, b)),
@@ -51,6 +53,7 @@ export async function loadBrandReadiness(db: Db, brandId?: string): Promise<Bran
       guidelineText: b.brand_guidelines as string | null,
       dna: (of(dna, b.id)[0] ?? null) as ReadinessInput['dna'],
       activeRules: of(rules, b.id).length,
+      owners: Object.fromEntries(of(owners, b.id).map(o => [o.item, o.owner as string])),
     }),
   }))
 }
@@ -70,20 +73,20 @@ export async function loadBrandSetup(db: Db, brandId: string): Promise<{ options
 
 export interface RequestRow {
   id: string; brand_id: string; title: string; status: Status; ad_count: number | null; sizes: Size[]; due_date: string | null
-  file_prefix: string | null; strategist_id: string | null; maker_id: string | null; current_round: number
-  sent_at: string | null; brief_sent_at: string | null; ads_sent_at: string | null; done_at: string | null; created_at: string; updated_at: string
+  file_prefix: string | null; strategist_id: string | null; maker_id: string | null; lead_id: string | null; current_round: number
+  sent_at: string | null; brief_sent_at: string | null; ads_sent_at: string | null; lead_passed_at: string | null; client_approved_by: string | null; done_at: string | null; created_at: string; updated_at: string
   brand: { id: string; name: string; website: string }
 }
-const HEAD = 'id, brand_id, title, status, ad_count, sizes, due_date, file_prefix, strategist_id, maker_id, current_round, sent_at, brief_sent_at, ads_sent_at, done_at, created_at, updated_at, brand:brands(id, name, website)'
+const HEAD = 'id, brand_id, title, status, ad_count, sizes, due_date, file_prefix, strategist_id, maker_id, lead_id, current_round, sent_at, brief_sent_at, ads_sent_at, lead_passed_at, client_approved_by, done_at, created_at, updated_at, brand:brands(id, name, website)'
 
 const toHead = (r: Row): RequestRow => ({ ...(r as unknown as RequestRow), sizes: ((r.sizes as unknown[]) ?? []).filter(isSize) })
 
-/** One row per request, with its counted progress. */
-export async function loadRequests(db: Db): Promise<{ missing: true } | { missing: false; rows: (RequestRow & { approved: number; concepts: number; conceptsApproved: number })[] }> {
+/** One row per request, with its counted progress. `brandIds` limits it to a client's brands. */
+export async function loadRequests(db: Db, brandIds?: string[]): Promise<{ missing: true } | { missing: false; rows: (RequestRow & { approved: number; concepts: number; conceptsApproved: number })[] }> {
   try {
     const [rows, rounds, concepts] = await Promise.all([
-      all((a, b) => db.from('creative_requests').select(HEAD).order('updated_at', { ascending: false }).order('id').range(a, b)),
-      all((a, b) => db.from('creative_request_rounds').select('request_id, ad_id').eq('review', 'ok').order('id').range(a, b)),
+      all((a, b) => { const q = db.from('creative_requests').select(HEAD); return (brandIds ? q.in('brand_id', brandIds) : q).order('updated_at', { ascending: false }).order('id').range(a, b) }),
+      all((a, b) => db.from('creative_request_rounds').select('request_id, ad_id').eq('review', 'ok').is('client_review', null).order('id').range(a, b)),
       all((a, b) => db.from('creative_request_concepts').select('request_id, review').order('id').range(a, b)),
     ])
     const okAds = new Map<string, Set<string>>()
@@ -119,9 +122,9 @@ export async function loadRequest(db: Db, id: string): Promise<{ missing: boolea
   const [concepts, ads, rounds, files, comments, questions] = await Promise.all([
     of('creative_request_concepts', '*', 'n'),
     of('creative_request_ads', 'id, concept_id, version', 'version'),
-    of('creative_request_rounds', 'id, ad_id, round, checks, review', 'round'),
+    of('creative_request_rounds', 'id, ad_id, round, checks, lead_review, review, reviewed_at, client_review', 'round'),
     of('creative_request_files', 'round_id, size, path', 'size'),
-    of('creative_request_comments', 'id, concept_id, round_id, body, author_name, created_at', 'created_at'),
+    of('creative_request_comments', 'id, concept_id, round_id, body, author_name, from_client, pin, created_at', 'created_at'),
     of('creative_request_questions', 'id, question, answer, answered_by', 'created_at'),
   ])
   const list = concepts as unknown as Concept[]
@@ -140,10 +143,11 @@ export async function loadRequest(db: Db, id: string): Promise<{ missing: boolea
       ads: ads.map(a => ({
         id: a.id as string, concept_id: a.concept_id as string, n: nOf.get(a.concept_id as string) ?? 0, version: a.version as Ad['version'],
         rounds: rounds.filter(r => r.ad_id === a.id).map(r => ({
-          id: r.id as string, round: r.round as number, checks: readChecks(r.checks), review: (r.review as Ad['rounds'][number]['review']) ?? null, files: filesOf(r.id),
+          id: r.id as string, round: r.round as number, checks: readChecks(r.checks), lead: (r.lead_review as Review) ?? null, review: (r.review as Review) ?? null,
+          reviewed_at: (r.reviewed_at as string) ?? null, client: r.client_review === 'fix' ? 'fix' as const : null, files: filesOf(r.id),
         })),
       })).sort((a, b) => a.n - b.n || a.version.localeCompare(b.version)),
-      comments: comments as unknown as Comment[],
+      comments: comments.map(c => ({ ...c, pin: readPin(c.pin) })) as unknown as Comment[],
       questions: questions as unknown as Question[],
     },
   }

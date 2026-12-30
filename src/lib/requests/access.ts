@@ -3,9 +3,12 @@
 //   strategist  profiles.is_strategist. Sees Requests and nothing else in the CRM.
 //   maker       profiles.can_edit, the whole CRM. Writes briefs, uploads ads.
 //
-// Both can ask for ads. Only a strategist gives the final yes: someone with the
-// strategist flag, or the person whose request it is. A maker can't approve
-// their own ads on somebody else's request.
+//   client lead  picked per request. Checks the ads before the strategist.
+//   client       not here: their own sign-in and pages (client-access.ts).
+//
+// Everyone here can ask for ads. The strategist's check belongs to someone with
+// the strategist flag, or the person whose request it is. The two checks are
+// always two people, and neither is the maker. The client gives the final yes.
 
 import { cache } from 'react'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
@@ -40,7 +43,11 @@ export const requestUser = cache(async (): Promise<RequestUser | null> => {
 export const canReview = (u: RequestUser, request: { strategist_id: string | null }) =>
   u.isStrategist || (!!request.strategist_id && request.strategist_id === u.id)
 
-/** People who can be picked, for the request's two names. */
+/** The strategist's look at the ads: never the person who did the first check. */
+export const canReviewAds = (u: RequestUser, request: { strategist_id: string | null; lead_id: string | null }) =>
+  canReview(u, request) && request.lead_id !== u.id
+
+/** People who can be picked, for the names on a request. */
 export async function requestPeople() {
   const [profiles, strategists] = await Promise.all([getCachedProfiles(), strategistIds()])
   const all = profiles.filter(p => p.can_edit || strategists.has(p.id)).map(p => ({ id: p.id, name: profileName(p), maker: p.can_edit }))

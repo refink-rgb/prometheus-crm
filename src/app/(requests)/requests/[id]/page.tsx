@@ -2,16 +2,19 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { isUuid } from '@/lib/brand-docs'
-import { canReview, requestPeople, requestUser } from '@/lib/requests/access'
+import { canReview, canReviewAds, requestPeople, requestUser } from '@/lib/requests/access'
 import { loadBrandReadiness, loadBrandSetup, loadRequest } from '@/lib/requests/server'
-import { gapsToDecide } from '@/lib/requests/readiness'
-import { describeAds, roundLabel, STATUSES } from '@/lib/requests/model'
-import { RULES_FOR } from '@/lib/brands/profile'
+import { mustHave } from '@/lib/requests/readiness'
+import { approvedRound, describeAds, roundLabel, STATUSES } from '@/lib/requests/model'
+import { loadRules } from '@/lib/requests/rules'
+import { listClients } from '@/lib/requests/client-access'
 import RequestForm from '@/components/requests/RequestForm'
 import Brief from '@/components/requests/Brief'
 import Ads from '@/components/requests/Ads'
 import FinalAds from '@/components/requests/FinalAds'
-import MakerPicker from '@/components/requests/MakerPicker'
+import ClientAccess from '@/components/requests/ClientAccess'
+import Rules from '@/components/requests/Rules'
+import PersonPicker from '@/components/requests/PersonPicker'
 import MissingTables from '@/components/requests/MissingTables'
 import SentRequest from '@/components/requests/SentRequest'
 import s from '@/components/requests/requests.module.css'
@@ -36,51 +39,55 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       <div className={s.page}>
         {crumbs}
         <h1>New request for {request.brand.name}</h1>
-        <RequestForm requestId={id} brand={request.brand} initial={answers} initialTitle={request.title} readiness={ready.readiness} gaps={gapsToDecide(ready.readiness)} options={setup.options} products={setup.products} canOpenBrand={me.isMaker} />
+        <RequestForm requestId={id} brand={request.brand} initial={answers} initialTitle={request.title} readiness={ready.readiness} gaps={mustHave(ready.readiness)} options={setup.options} products={setup.products} canOpenBrand={me.isMaker} people={(await requestPeople()).all} />
       </div>
     )
   }
 
   const { status, current_round: current } = request
-  const pastBrief = status === 'making' || status === 'ads_review' || status === 'done'
+  const pastBrief = status !== 'brief' && status !== 'brief_review'
+  const withClient = status === 'client_review'
   // Order asked for by Roberto: Request, Brief, QA report, then the ads.
   // A round the strategist hasn't been sent yet is still listed, so they can see it is coming.
   const tabs: { key: string; label: string; on: boolean; done: boolean }[] = [
     { key: 'request', label: 'Request', on: true, done: true },
     { key: 'brief', label: 'Brief', on: status !== 'brief' || me.isMaker || concepts.some(c => c.review), done: pastBrief },
-    ...Array.from({ length: pastBrief ? current : 1 }, (_, i) => i + 1).map(r => ({ key: `r${r}`, label: roundLabel(r), on: pastBrief, done: pastBrief && (r < current || status === 'done') })),
-    { key: 'final', label: 'Final ads', on: ads.some(a => a.rounds.some(r => r.review === 'ok' && (r.round < current || status === 'done'))), done: status === 'done' },
+    ...Array.from({ length: pastBrief ? current : 1 }, (_, i) => i + 1).map(r => ({ key: `r${r}`, label: roundLabel(r), on: pastBrief, done: pastBrief && (r < current || withClient || status === 'done') })),
+    { key: 'final', label: 'Final ads', on: ads.some(a => { const r = approvedRound(a); return !!r && (r.round < current || withClient || status === 'done') }), done: status === 'done' },
   ]
-  const now = status === 'done' ? 'final' : status === 'making' || status === 'ads_review' ? `r${current}` : 'brief'
+  const now = status === 'done' || withClient ? 'final' : pastBrief ? `r${current}` : 'brief'
   const open = tabs.find(t => t.key === step && t.on)?.key ?? tabs.find(t => t.key === now && t.on)?.key ?? 'request'
 
   const people = await requestPeople()
   const turn = STATUSES[status].turn
   const reviewer = canReview(me, request)
-  const yours = turn === 'maker' ? me.isMaker : turn === 'strategist' && reviewer
-  const who = turn === 'strategist' ? people.names[request.strategist_id ?? ''] ?? 'the strategist' : people.names[request.maker_id ?? ''] ?? 'whoever makes the ads'
-  const rules = open === 'brief' || open === 'request'
-    ? (await db.from('client_rules').select('rule').eq('brand_id', request.brand_id).eq('status', 'active').in('area', RULES_FOR.creatives.filter(a => a !== 'video')).order('created_at')).data?.map(r => r.rule as string) ?? []
-    : []
+  const stage = status === 'lead_review' && request.lead_id === me.id ? 'lead' as const : status === 'ads_review' && canReviewAds(me, request) ? 'strategist' as const : null
+  const yours = turn === 'maker' ? me.isMaker && (!request.maker_id || request.maker_id === me.id) : !!stage || (status === 'brief_review' && reviewer)
+  const who = turn === 'client' ? 'the client' : turn === 'lead' ? people.names[request.lead_id ?? ''] ?? 'the client lead' : turn === 'strategist' ? people.names[request.strategist_id ?? ''] ?? 'the strategist' : people.names[request.maker_id ?? ''] ?? 'whoever makes the ads'
+  const said = open === 'brief' || /^r\d+$/.test(open) ? await loadRules(db, request.brand_id, id) : { rules: [], past: [] }
+
+  const clients = withClient ? await listClients().then(l => l.filter(c => c.brandIds.includes(request.brand_id)).map(({ id, name, email }) => ({ id, name, email })), () => []) : []
 
   return (
     <div className={s.page}>
       {crumbs}
       <div className={s.spread}>
         <div><h1>{request.title}</h1><p className={s.mu}>{describeAds(request.ad_count, request.sizes.length)}{request.due_date ? ` Needed by ${new Date(`${request.due_date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}.` : ''}</p></div>
-        <div className={s.rowx}><span className={s.mu}>Asked for by {people.names[request.strategist_id ?? ''] ?? 'someone who left'}. Ads made by</span><MakerPicker requestId={id} value={request.maker_id} people={people.makers} /></div>
+        <div className={s.rowx}><span className={s.mu}>Asked for by {people.names[request.strategist_id ?? ''] ?? 'someone who left'}. Ads made by</span><PersonPicker kind="maker" requestId={id} value={request.maker_id} people={people.makers} />
+          <span className={s.mu}>Client lead</span><PersonPicker kind="lead" requestId={id} value={request.lead_id} people={people.all.filter(p => p.id === request.lead_id || (p.id !== request.maker_id && p.id !== request.strategist_id))} /></div>
       </div>
       <nav aria-label="Steps of this request"><ol className={s.steps}>{tabs.map(t => <li key={t.key}>{t.on
         ? <Link href={`/requests/${id}?step=${t.key}`} className={s.step} aria-current={open === t.key ? 'page' : undefined}>{t.done && <span className={s.good} aria-label="Done">✓</span>}{t.label}</Link>
         : <span className={`${s.step} ${s.stepOff}`} aria-disabled="true">{t.label}</span>}</li>)}</ol></nav>
-      <p className={`${s.box} ${status === 'done' ? s.boxGood : ''}`} role="status">{status === 'done' ? <><b>All the ads are approved.</b> Download them from Final ads.</> : yours ? <><b>Your turn.</b> {STATUSES[status].next}.</> : <><b>Waiting on {who}.</b> {STATUSES[status].next}.</>}</p>
+      <p className={`${s.box} ${status === 'done' ? s.boxGood : ''}`} role="status">{status === 'done' ? <><b>The client approved all the ads{request.client_approved_by ? ` (${request.client_approved_by})` : ''}.</b> Download them from Final ads.</> : yours ? <><b>Your turn.</b> {STATUSES[status].next}.</> : <><b>Waiting on {who}.</b> {STATUSES[status].next}.</>}</p>
+      {withClient && <section className={`card ${s.col16}`}><p>The client sees these ads on their dashboard when they sign in. We don’t email them, so let them know. <Link className={s.link} href={`/client/${id}`}>See what the client sees</Link></p><ClientAccess brandId={request.brand_id} brand={request.brand.name} people={clients} /></section>}
 
       {/* key: each step starts fresh, and so does the same step after the job moves on. */}
       {open === 'request' && <SentRequest request={request} answers={answers} snapshot={snapshot} />}
-      {open === 'brief' && <Brief key={status} requestId={id} status={status} concepts={concepts} comments={comments} questions={questions} rules={rules} canEdit={me.isMaker} canReview={reviewer}
+      {open === 'brief' && <Brief key={status} requestId={id} status={status} concepts={concepts} comments={comments} questions={questions} said={said} canEdit={me.isMaker} canReview={reviewer}
         photos={(snapshot?.products ?? []).flatMap(p => p.photos.map((url, i) => ({ url, name: `${p.name}, photo ${i + 1}` })))} />}
-      {/^r\d+$/.test(open) && <Ads key={`${open}${status}`} requestId={id} round={Number(open.slice(1))} live={Number(open.slice(1)) === current} status={status} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} ads={ads} concepts={concepts} products={snapshot?.products ?? []} comments={comments} canEdit={me.isMaker} canReview={reviewer} />}
-      {open === 'final' && <FinalAds ads={ads} concepts={concepts} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} />}
+      {/^r\d+$/.test(open) && <div className={s.withRules}><Ads key={`${open}${status}`} requestId={id} round={Number(open.slice(1))} live={Number(open.slice(1)) === current} status={status} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} ads={ads} concepts={concepts} products={snapshot?.products ?? []} comments={comments} canEdit={me.isMaker && request.lead_id !== me.id} stage={stage} leadPassedAt={request.lead_passed_at} /><aside><Rules {...said} /></aside></div>}
+      {open === 'final' && <FinalAds ads={ads} concepts={concepts} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} approved={status === 'done'} />}
     </div>
   )
 }

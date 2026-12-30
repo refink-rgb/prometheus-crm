@@ -10,7 +10,7 @@ import { uploadImage } from '@/lib/requests/upload'
 import type { StoreProduct } from '@/lib/requests/store'
 import type { Readiness } from '@/lib/requests/readiness'
 import {
-  describeAds, MAX_ADS, MIN_AUDIENCE_WORDS, MIN_TONE_WORDS, requestMissing, SIZES, STEPS, words,
+  describeAds, inSentence, MAX_ADS, MIN_AUDIENCE_WORDS, MIN_TONE_WORDS, requestMissing, SIZES, STEPS, words,
   type Answers, type BrandOption, type Gap, type Product,
 } from '@/lib/requests/model'
 import BrandChecklist from './BrandChecklist'
@@ -20,9 +20,9 @@ import s from './requests.module.css'
 
 type Set = (patch: Partial<Answers>) => void
 
-export default function RequestForm({ requestId, brand, initial, initialTitle, readiness, gaps, options: savedOptions, products: savedProducts, canOpenBrand }: {
+export default function RequestForm({ requestId, brand, initial, initialTitle, readiness, gaps, options: savedOptions, products: savedProducts, canOpenBrand, people }: {
   requestId: string; brand: { id: string; name: string }; initial: Answers; initialTitle: string
-  readiness: Readiness; gaps: Gap[]; options: BrandOption[]; products: Product[]; canOpenBrand: boolean
+  readiness: Readiness; gaps: Gap[]; options: BrandOption[]; products: Product[]; canOpenBrand: boolean; people: { id: string; name: string }[]
 }) {
   const router = useRouter()
   const confirm = useConfirm()
@@ -123,7 +123,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
         <ol className={s.steps}>
           {STEPS.map((label, i) => {
             const done = i < 6 && !missing.some(m => m.step === i)
-            return <li key={label}><button type="button" className={s.step} aria-current={step === i ? 'step' : undefined} onClick={() => go(i)}>{done ? <span className={s.good} aria-label="Done">✓</span> : <span className={s.mu}>{i + 1}</span>}{label}</button></li>
+            return <li key={label}><button type="button" className={s.step} disabled={i > 0 && gaps.length > 0} aria-current={step === i ? 'step' : undefined} onClick={() => go(i)}>{done ? <span className={s.good} aria-label="Done">✓</span> : <span className={s.mu}>{i + 1}</span>}{label}</button></li>
           })}
         </ol>
       </nav>
@@ -132,22 +132,17 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
 
       {step === 0 && <div className={s.col16}>
         <label className={s.field}><span>Name this request <small>Optional</small></span><input value={title} maxLength={200} onChange={e => setName(e.target.value)} placeholder="New Year gifts" /></label>
-        <section className="card"><h3>What we have for {brand.name}</h3><BrandChecklist brandId={brand.id} readiness={readiness} canOpenBrand={canOpenBrand} /></section>
-        {gaps.length > 0 && <section className={`${s.box} ${s.boxBad} ${s.col16}`}>
-          <h3>Some brand information is missing</h3>
-          <p>Upload it above, or say what happens with each one.</p>
-          {gaps.map(g => <fieldset key={g.key} className={s.col} style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontWeight: 700, marginBottom: 6 }}>{g.label}</legend>
-            <div className={s.optsRow}>{([['get', 'I’ll get it'], ['go', g.key === 'fonts' ? 'Use lookalike fonts for now. The ads can’t go live like that' : 'Start without it. I accept the ads may need changes']] as const).map(([v, t]) =>
-              <label key={v} className={s.opt}><input type="radio" name={`gap-${g.key}`} checked={a.missing[g.key] === v} onChange={() => set({ missing: { ...a.missing, [g.key]: v } })} />{t}</label>)}</div>
-          </fieldset>)}
+        <section className="card"><h3>What we have for {brand.name}</h3><BrandChecklist brandId={brand.id} readiness={readiness} canOpenBrand={canOpenBrand} people={people} /></section>
+        {gaps.length > 0 && <section className={`${s.box} ${s.boxBad}`} role="status">
+          <h3>We can’t start yet</h3>
+          <p>{brand.name} still needs its {new Intl.ListFormat('en').format(gaps.map(g => inSentence(g.label)))}. Add {gaps.length === 1 ? 'it' : 'them'} above, or choose who gets {gaps.length === 1 ? 'it' : 'them'}. The rest of the form opens once everything is in, and this draft is saved.</p>
         </section>}
       </div>}
 
       {step === 1 && <div className={s.col16}>
         <OptionPicker kind="audience" title="Who are the ads talking to?" brandId={brand.id} options={options} value={a.audienceId} onPick={id => set({ audienceId: id })} onAdded={o => setOptions(x => [...x, o])} />
         <OptionPicker kind="tone" title="How should the ads sound?" brandId={brand.id} options={options} value={a.toneId} onPick={id => set({ toneId: id })} onAdded={o => setOptions(x => [...x, o])} />
-        <label className={s.field}><span>Is there an angle you want to try? <small>Optional</small></span><textarea value={a.angle} onChange={e => set({ angle: e.target.value })} placeholder="The gift he wouldn’t buy himself" /></label>
+        <label className={s.field}><span>What’s the angle? <small>The one idea every ad should land</small></span><textarea value={a.angle} onChange={e => set({ angle: e.target.value })} placeholder="The gift he wouldn’t buy himself" /></label>
       </div>}
 
       {step === 2 && <Products requestId={requestId} brandId={brand.id} products={products} chosen={a.productIds}
@@ -181,7 +176,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
           <ul>{missing.filter(m => m.step < 6).map((m, i) => <li key={i}>{m.text}. <button type="button" className={s.link} onClick={() => go(m.step)}>Go to {STEPS[m.step].toLowerCase()}</button></li>)}</ul></div>}
         <table className={s.words}><tbody>
           {([
-            ['Brand', brand.name, 0], ['Talking to', audience?.name, 1], ['Tone', tone?.name, 1],
+            ['Brand', brand.name, 0], ['Talking to', audience?.name, 1], ['Tone', tone?.name, 1], ['Angle', a.angle.trim(), 1],
             ['Products', a.productIds.map(id => products.find(p => p.id === id)?.name).filter(Boolean).join(', '), 2],
             ['Ads', describeAds(a.ads, a.sizes.length), 3], ['Needed by', a.due, 3], ['Leads to', a.landing, 3],
             ['Offer', a.offerMode === 'none' ? 'No offer' : a.offer, 4], ['Price in ads', a.showPrice === 'yes' ? 'Yes' : a.showPrice === 'no' ? 'No' : '', 4],
@@ -198,7 +193,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
           {step > 0 && <button type="button" className="btn-secondary" onClick={() => go(step - 1)}>Back</button>}
           <button type="button" className={s.link} onClick={() => void remove()}>Delete draft</button>
         </div>
-        {step < 6 ? <button type="button" className="btn-primary" onClick={() => go(step + 1)}>Next: {STEPS[step + 1].toLowerCase()}</button>
+        {step < 6 ? <button type="button" className="btn-primary" disabled={gaps.length > 0} onClick={() => go(step + 1)}>Next: {STEPS[step + 1].toLowerCase()}</button>
           : <button type="button" className="btn-primary" disabled={sending} onClick={() => void send()}>{sending ? 'Sending…' : 'Send request'}</button>}
       </div>
     </>

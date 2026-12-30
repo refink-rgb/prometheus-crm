@@ -1,23 +1,25 @@
 'use client'
-// One tab per round. The maker uploads and checks, then the strategist sees the
-// same page with the checks beside each ad and gives the yes.
+// One tab per round. The maker uploads and checks, then the client lead
+// and after them the strategist see the same page with the checks beside each ad.
 
 import { useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
-import { attachAdFile, reviewAd, saveChecks, sendAds, sendAdsReview } from '@/lib/requests/actions'
+import { attachAdFile, reviewAd, saveChecks, sendAds, sendAdsReview, type AdStage } from '@/lib/requests/actions'
 import { imageSize, uploadImage } from '@/lib/requests/upload'
-import { adCode, adFileName, adFromFileName, checksDone, productPhotos, roundLabel, roundOf, roundReady, sizeOf, SIZES, type Ad, type AdFile, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
+import { adCode, adFileName, adFromFileName, checksDone, productPhotos, roundBefore, roundLabel, roundOf, roundReady, sizeOf, toReview, type Ad, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
 import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
+import Pics from './Pics'
 import Zoom from './Zoom'
 import s from './requests.module.css'
 
-interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; products: Product[]; comments: Comment[]; canEdit: boolean; canReview: boolean }
+interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; products: Product[]; comments: Comment[]; canEdit: boolean; stage: AdStage | null; leadPassedAt: string | null }
 
-export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, products, comments, canEdit, canReview }: Props) {
+export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, products, comments, canEdit, stage, leadPassedAt }: Props) {
   const drafts = useDrafts(requestId)
-  const list = ads.map(ad => ({ ad, r: roundOf(ad, round) })).filter((x): x is { ad: Ad; r: Round } => !!x.r)
+  // The strategist also gets ads the lead passed in an earlier round, so nothing skips their check.
+  const list = live && status === 'ads_review' ? toReview(ads, 'strategist', round, leadPassedAt) : ads.map(ad => ({ ad, r: roundOf(ad, round) })).filter((x): x is { ad: Ad; r: Round } => !!x.r)
   const making = live && status === 'making' && canEdit
-  const reviewing = live && status === 'ads_review' && canReview
+  const reviewing = live && !!stage
   const saving = useRef(new Map<string, Promise<{ ok: true } | { ok: false; error: string }>>())
   const concept = (ad: Ad) => concepts.find(c => c.id === ad.concept_id)
   if (live && status === 'making' && !canEdit) {
@@ -25,10 +27,10 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
   }
   return (
     <div className={s.col16}>
-      <p className={s.mu}>{making ? 'Upload each ad and answer the checks. The strategist sees your answers beside the ad.' : 'Each ad has our checks beside it. ✓ means it passed, ✕ means it didn’t. Click a picture to see it full screen.'}</p>
+      <p className={s.mu}>{making ? 'Upload each ad and answer the checks. The client lead and the strategist see your answers beside the ad.' : 'Each ad has our checks beside it. ✓ means it passed, ✕ means it didn’t. Click a picture to see it full screen.'}</p>
       {making && <BulkUpload {...{ requestId, sizes, prefix, list }} />}
       {list.map(({ ad, r }) => {
-        const c = concept(ad), code = adCode(ad.n, ad.version), before = round > 1 ? roundOf(ad, round - 1) : null
+        const c = concept(ad), code = adCode(ad.n, ad.version), before = roundBefore(ad, r.round), mark = stage === 'lead' ? r.lead : r.review
         const mine = comments.filter(x => x.round_id === r.id), asked = before ? comments.filter(x => x.round_id === before.id) : []
         return (
           <article key={r.id} id={`ad${code}`} className={s.ad} style={before ? { gridTemplateColumns: 'minmax(0,1fr)' } : undefined}>
@@ -36,8 +38,8 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
               <div><h3>{code}. {(ad.version === 'A' ? c?.headline_a : c?.headline_b) || c?.name}</h3><p className={`${s.mu} ${s.sm}`}>Concept {ad.n}, {c?.name}</p></div>
               {asked.length > 0 && <div className={s.quote}><b>What was asked for</b><CommentList comments={asked} /></div>}
               {before ? <div className={s.cmp}>
-                <div className={s.col}><h4>{round === 2 ? 'Before' : roundLabel(round - 1)}</h4><Pics files={before.files} sizes={sizes} code={code} /></div>
-                <div className={s.col}><h4>{roundLabel(round)}</h4><Pics files={r.files} sizes={sizes} code={code} /></div>
+                <div className={s.col}><h4>Before</h4><Pics files={before.files} sizes={sizes} code={code} pin={asked.find(x => x.pin)?.pin} /></div>
+                <div className={s.col}><h4>{roundLabel(r.round)}</h4><Pics files={r.files} sizes={sizes} code={code} /></div>
               </div> : <Pics files={r.files} sizes={sizes} code={code} />}
               <ProductPhotos {...productPhotos(c?.photo_url, products)} />
             </div>
@@ -46,27 +48,20 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
                 : <ul className={s.checks}>{r.checks.map(k => k.pass === null ? null : <li key={k.q}><span className={`${s.mark} ${k.pass ? s.good : s.bad}`} role="img" aria-label={k.pass ? 'Passed' : 'Did not pass'}>{k.pass ? '✓' : '✕'}</span><div><b>{k.q}</b>{k.note && <p className={s.pre}>{k.note}</p>}</div></li>)}</ul>}
               {!making && <div className={s.col}>
                 <h4>{reviewing ? `Your review of ${code}` : 'Review'}</h4>
-                {reviewing ? <Verdict label={`Ad ${code}`} value={r.review} disabled={false} onPick={v => reviewAd(requestId, r.id, v)} />
-                  : <p className={r.review === 'ok' ? s.good : s.mu}>{r.review === 'ok' ? '✓ Approved' : r.review === 'fix' ? 'Needs changes' : 'Not reviewed yet'}</p>}
+                {reviewing ? <Verdict label={`Ad ${code}`} value={mark} disabled={false} onPick={v => reviewAd(requestId, stage!, r.id, v)} />
+                  : <ul className={s.checks}>{([['Client lead', r.lead], ['Strategist', r.review], ...(r.client ? [['Client', r.client] as const] : [])] as const).map(([w, v]) =>
+                    <li key={w} style={{ display: 'block' }}>{w}: <span className={v === 'ok' ? s.good : s.mu}>{v === 'ok' ? '✓ Approved' : v === 'fix' ? 'Needs changes' : 'Not reviewed yet'}</span></li>)}</ul>}
               </div>}
               {(!making || mine.length > 0) && <Comments id={r.id} about={{ roundId: r.id }} comments={mine} drafts={drafts} hint={reviewing ? 'Say what to change' : 'Add a comment'} />}
             </div>
           </article>
         )
       })}
-      {making && <SendBar progress={`${list.filter(x => roundReady(x.r, sizes)).length} of ${list.length} ads made and checked`} label="Send to the strategist"
+      {making && <SendBar progress={`${list.filter(x => roundReady(x.r, sizes)).length} of ${list.length} ads made and checked`} label="Send to the client lead"
         before={async () => { for (const p of saving.current.values()) { const r = await p; if (!r.ok) return r } return { ok: true } }} onSend={() => sendAds(requestId)} />}
-      {reviewing && <SendBar progress={`${list.filter(x => x.r.review).length} of ${list.length} ads marked`} label="Send my review" before={drafts.postAll} onSend={() => sendAdsReview(requestId)} />}
+      {reviewing && <SendBar progress={`${list.filter(x => (stage === 'lead' ? x.r.lead : x.r.review)).length} of ${list.length} ads marked`} label="Send my review" before={drafts.postAll} onSend={() => sendAdsReview(requestId, stage!)} />}
     </div>
   )
-}
-
-/** Every size side by side, drawn at the same height. */
-export function Pics({ files, sizes, code }: { files: AdFile[]; sizes: Size[]; code: string }) {
-  return <div className={s.pics}>{SIZES.filter(z => sizes.includes(z.id)).map(z => {
-    const f = files.find(x => x.size === z.id)
-    return <figure key={z.id} style={{ flex: `${z.ratio} 1 0`, maxWidth: z.ratio * 480 }}><figcaption>{z.id}</figcaption>{f ? <Zoom src={f.url} alt={`Ad ${code} in ${z.id}`} /> : <div className={s.empty} style={{ aspectRatio: z.ratio }}>Not uploaded</div>}</figure>
-  })}</div>
 }
 
 function ProductPhotos({ name, urls }: { name: string; urls: string[] }) {

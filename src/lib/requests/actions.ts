@@ -11,14 +11,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { createNotifications } from '@/lib/notifications'
 import { BRAND_DOC_BUCKET, BRAND_DOC_TYPES, MAX_BRAND_DOC_BYTES, brandDocPath, isUuid, safeDocName } from '@/lib/brand-docs'
-import { canReview, requestUser, type RequestUser } from './access'
+import { canReview, canReviewAds, requestPeople, requestUser, type RequestUser } from './access'
 import { isMissingTable, loadBrandReadiness, loadBrandSetup, loadRequest, publicUrl, REQUEST_BUCKET, toProduct, type RequestDetail } from './server'
-import { gapsToDecide } from './readiness'
+import { mustHave } from './readiness'
 import { readStore, type StoreProduct } from './store'
 import {
   approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, LAYOUTS, MIN_AUDIENCE_WORDS, MIN_TONE_WORDS, readAnswers, readChecks,
-  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, words,
-  type Answers, type BrandOption, type Layout, type Point, type Product, type Snapshot, type Status,
+  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, toReview, words,
+  type Answers, type BrandOption, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
 } from './model'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -44,14 +44,17 @@ async function begin(): Promise<{ me: RequestUser; db: Db } | null> {
 }
 
 /** The request, if this person may act on it at this step. */
-async function open(id: string, status: Status, who: 'maker' | 'reviewer'): Promise<{ me: RequestUser; db: Db; d: RequestDetail } | Fail> {
+async function open(id: string, status: Status, who: 'maker' | 'reviewer' | 'lead' | 'strategist'): Promise<{ me: RequestUser; db: Db; d: RequestDetail } | Fail> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
   if (!isUuid(id)) return no('That request no longer exists.')
   const { detail } = await loadRequest(s.db, id)
   if (!detail) return no('That request no longer exists.')
   if (who === 'maker' && !s.me.isMaker) return no('Only the person making the ads can change this.')
+  if (who === 'maker' && status === 'making' && detail.request.lead_id === s.me.id) return no('You check these ads as the client lead, so someone else has to make them.')
   if (who === 'reviewer' && !canReview(s.me, detail.request)) return no('Only a strategist can review this request.')
+  if (who === 'strategist' && !canReviewAds(s.me, detail.request)) return no(detail.request.lead_id === s.me.id ? 'You did the first check, so someone else has to do the strategist’s.' : 'Only a strategist can review this request.')
+  if (who === 'lead' && detail.request.lead_id !== s.me.id) return no('Only the client lead can do the first check.')
   if (detail.request.status !== status) return MOVED
   return { ...s, d: detail }
 }
@@ -157,7 +160,25 @@ export async function saveProduct(productId: string, input: { photos: string[]; 
 /** Everything the form needs to know about a brand, read fresh so an upload in another tab counts. */
 async function formContext(db: Db, brandId: string) {
   const [[ready], setup] = await Promise.all([loadBrandReadiness(db, brandId), loadBrandSetup(db, brandId)])
-  return { gaps: ready ? gapsToDecide(ready.readiness) : [], ...setup }
+  return { gaps: ready ? mustHave(ready.readiness) : [], ...setup }
+}
+
+/** Who is getting a brand item we miss: someone on the team, or 'client'. Empty clears it. */
+export async function setGapOwner(brandId: string, item: string, owner: string): Promise<Result> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(brandId)) return no('That brand no longer exists.')
+  const [ready] = await loadBrandReadiness(s.db, brandId)
+  const gap = ready?.readiness.missing.find(i => i.required && i.key === item)
+  if (!gap) return no('We have that now. Reload the page.')
+  if (owner && owner !== 'client' && !(await requestPeople()).all.some(p => p.id === owner)) return no('Choose someone from the list.')
+  const { error } = owner
+    ? await s.db.from('brand_request_owners').upsert({ brand_id: brandId, item, owner, updated_at: now() })
+    : await s.db.from('brand_request_owners').delete().eq('brand_id', brandId).eq('item', item)
+  if (error) return failed(error, 'Not saved.')
+  if (owner && owner !== 'client' && owner !== s.me.id) await createNotifications([{ recipient_id: owner, actor_id: s.me.id, actor_label: s.me.name, type: 'assigned', brand_id: brandId, title: `Get the ${inSentence(gap.label)} for ${ready.name}`, body: 'No ads can start for this brand until we have it.', link: '/requests/brands' }])
+  revalidatePath('/requests', 'layout')
+  return { ok: true }
 }
 
 export async function sendRequest(id: string): Promise<Result> {
@@ -176,7 +197,6 @@ export async function sendRequest(id: string): Promise<Result> {
     audience: ctx.options.find(o => o.id === answers.audienceId) ?? null,
     tone: ctx.options.find(o => o.id === answers.toneId) ?? null,
     products,
-    waiting: ctx.gaps.filter(g => answers.missing[g.key] === 'get').map(g => g.label),
   }
 
   // The brief starts with one concept per idea, so the maker never opens a blank page.
@@ -214,11 +234,33 @@ export async function setMaker(id: string, makerId: string | null): Promise<Resu
   if (makerId) {
     const { data } = await s.db.from('profiles').select('can_edit').eq('id', makerId).maybeSingle()
     if (!data?.can_edit) return no('That person can’t make ads in Prometheus.')
+    const { data: r } = await s.db.from('creative_requests').select('lead_id').eq('id', id).maybeSingle()
+    if (r?.lead_id === makerId) return no('That person is the client lead. Whoever makes the ads can’t also check them.')
   }
   const { data, error } = await s.db.from('creative_requests').update({ maker_id: makerId, updated_at: now() }).eq('id', id).select('id')
   if (error || !data?.length) return failed(error, 'Could not save who makes the ads.')
   const { detail } = await loadRequest(s.db, id)
   if (detail) await tell(s.me, makerId, detail, 'You’re making the ads for a request')
+  refresh(id)
+  return { ok: true }
+}
+
+/** The client lead. Never the maker or the strategist, so the ads always get two checks by two people. */
+export async function setLead(id: string, leadId: string | null): Promise<Result> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(id) || (leadId !== null && !isUuid(leadId))) return no('Choose someone from the list.')
+  const { detail } = await loadRequest(s.db, id)
+  if (!detail) return no('That request no longer exists.')
+  const { request } = detail
+  if (leadId) {
+    if (!(await requestPeople()).all.some(p => p.id === leadId)) return no('That person can’t open Requests yet.')
+    if (leadId === request.maker_id) return no('That person is making the ads, so someone else has to check them.')
+    if (leadId === request.strategist_id) return no('That person does the strategist’s check. The first check needs someone else.')
+  }
+  const { data, error } = await s.db.from('creative_requests').update({ lead_id: leadId, updated_at: now() }).eq('id', id).eq('status', request.status).select('id')
+  if (error || !data?.length) return failed(error, 'Could not save the client lead.')
+  await tell(s.me, leadId, detail, request.status === 'lead_review' ? 'Ads are ready for your first check' : 'You’re the client lead on a request')
   refresh(id)
   return { ok: true }
 }
@@ -373,39 +415,58 @@ export async function sendAds(requestId: string): Promise<Result> {
   const todo = current.filter(a => !roundReady(roundOf(a, request.current_round)!, request.sizes))
   if (!current.length) return MOVED
   if (todo.length) return no(`${todo.length} ad${todo.length === 1 ? ' still needs' : 's still need'} files or checks. First: ${adCode(todo[0].n, todo[0].version)}.`)
-  const bad = await moveOn(r.db, requestId, 'making', { status: 'ads_review', ads_sent_at: now() })
+  if (!request.lead_id) return no('Choose the client lead at the top of the page first. They check the ads before the strategist.')
+  // Whoever sends the ads made them, if nobody was picked: the checks must come from other people.
+  const maker_id = request.maker_id ?? r.me.id
+  if (request.lead_id === maker_id) return no('The client lead can’t be the person who made the ads. Choose someone else.')
+  const bad = await moveOn(r.db, requestId, 'making', { status: 'lead_review', ads_sent_at: now(), maker_id })
   if (bad) return bad
-  await tell(r.me, request.strategist_id, r.d, 'Your ads are ready to review')
+  await tell(r.me, request.lead_id, r.d, 'Ads are ready for your first check')
   refresh(requestId)
   return { ok: true }
 }
 
-export async function reviewAd(requestId: string, roundId: string, review: 'ok' | 'fix'): Promise<Result> {
-  const r = await open(requestId, 'ads_review', 'reviewer')
+export type AdStage = 'lead' | 'strategist'
+const STAGE: Record<AdStage, Status> = { lead: 'lead_review', strategist: 'ads_review' }
+const isStage = (v: unknown): v is AdStage => v === 'lead' || v === 'strategist'
+const reviewing = (d: RequestDetail, stage: AdStage) => toReview(d.ads, stage, d.request.current_round, d.request.lead_passed_at)
+
+export async function reviewAd(requestId: string, stage: AdStage, roundId: string, review: 'ok' | 'fix'): Promise<Result> {
+  if (!isStage(stage)) return MOVED
+  const r = await open(requestId, STAGE[stage], stage)
   if (isFail(r)) return r
-  if ((review !== 'ok' && review !== 'fix') || !inRound(r.d, roundId)) return MOVED
-  const { error } = await r.db.from('creative_request_rounds').update({ review, reviewed_by: r.me.id, reviewed_at: now() }).eq('id', roundId).eq('request_id', requestId)
+  if ((review !== 'ok' && review !== 'fix') || !reviewing(r.d, stage).some(x => x.r.id === roundId)) return MOVED
+  const { error } = await r.db.from('creative_request_rounds')
+    .update(stage === 'lead' ? { lead_review: review, lead_reviewed_by: r.me.id } : { review, reviewed_by: r.me.id, reviewed_at: now() })
+    .eq('id', roundId).eq('request_id', requestId)
   if (error) return failed(error, 'Your choice wasn’t saved.')
   refresh(requestId)
   return { ok: true }
 }
 
-export async function sendAdsReview(requestId: string): Promise<Result<{ again: number }>> {
-  const r = await open(requestId, 'ads_review', 'reviewer')
+/** The client lead's or the strategist's review. Anything sent back goes to the maker, then through both checks again. */
+export async function sendAdsReview(requestId: string, stage: AdStage): Promise<Result<{ again: number }>> {
+  if (!isStage(stage)) return MOVED
+  const r = await open(requestId, STAGE[stage], stage)
   if (isFail(r)) return r
   const { d } = r
-  const round = d.request.current_round
-  const current = d.ads.map(a => ({ a, x: roundOf(a, round) })).filter((v): v is { a: typeof v.a; x: NonNullable<typeof v.x> } => !!v.x)
-  const todo = reviewMissing(current.map(({ a, x }) => ({ label: `ad ${adCode(a.n, a.version)}`, review: x.review, commented: since(d, d.request.ads_sent_at, c => c.round_id === x.id) })))
+  const { request } = d, round = request.current_round, list = reviewing(d, stage)
+  const mark = (x: { lead: Concept['review']; review: Concept['review'] }) => (stage === 'lead' ? x.lead : x.review)
+  const from = stage === 'lead' ? request.ads_sent_at : request.lead_passed_at
+  const todo = reviewMissing(list.map(({ ad, r: x }) => ({ label: `ad ${adCode(ad.n, ad.version)}`, review: mark(x), commented: since(d, from, c => c.round_id === x.id) })))
   if (todo.length) return no(todo.length === 1 ? `${todo[0]}.` : `${todo.length} ads are still open. First: ${inSentence(todo[0])}.`)
-  const again = current.filter(({ x }) => x.review === 'fix')
+  const again = list.filter(x => mark(x.r) === 'fix')
   if (again.length) {
-    const { error } = await r.db.from('creative_request_rounds').upsert(again.map(({ a }) => ({ request_id: requestId, ad_id: a.id, round: round + 1 })), { onConflict: 'ad_id,round', ignoreDuplicates: true })
+    const { error } = await r.db.from('creative_request_rounds').upsert(again.map(({ ad }) => ({ request_id: requestId, ad_id: ad.id, round: round + 1 })), { onConflict: 'ad_id,round', ignoreDuplicates: true })
     if (error) return failed(error, 'Could not send your review.')
-  } else if (!d.ads.every(approvedRound)) return MOVED
-  const bad = await moveOn(r.db, requestId, 'ads_review', again.length ? { status: 'making', current_round: round + 1 } : { status: 'done', done_at: now() })
+  } else if (stage === 'strategist') {
+    if (!d.ads.every(approvedRound)) return MOVED
+  }
+  const bad = await moveOn(r.db, requestId, STAGE[stage], again.length ? { status: 'making', current_round: round + 1 }
+    : stage === 'lead' ? { status: 'ads_review', lead_passed_at: now() } : { status: 'client_review' })
   if (bad) return bad
-  await tell(r.me, d.request.maker_id, d, again.length ? `${again.length} ad${again.length === 1 ? ' needs' : 's need'} changes` : 'All the ads are approved')
+  if (again.length) await tell(r.me, request.maker_id, d, `${again.length} ad${again.length === 1 ? ' needs' : 's need'} changes`)
+  else await tell(r.me, stage === 'lead' ? request.strategist_id : request.maker_id, d, stage === 'lead' ? 'Your ads are ready to review' : 'The strategist approved the ads. The client is next')
   refresh(requestId)
   return { ok: true, again: again.length }
 }

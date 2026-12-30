@@ -3,19 +3,21 @@
 
 export const REQUESTS_MIGRATION = '20261230_creative_requests.sql'
 
-export type Status = 'draft' | 'brief' | 'brief_review' | 'making' | 'ads_review' | 'done'
+export type Status = 'draft' | 'brief' | 'brief_review' | 'making' | 'lead_review' | 'ads_review' | 'client_review' | 'done'
 export type Review = 'ok' | 'fix' | null
 export type Size = '4:5' | '9:16' | '1:1' | '16:9'
 export type Version = 'A' | 'B'
 export type Layout = 'top' | 'bottom' | 'left' | 'right' | 'photo'
 
 /** What is happening, and who has to act next. */
-export const STATUSES: Record<Status, { label: string; turn: 'strategist' | 'maker' | null; next: string }> = {
+export const STATUSES: Record<Status, { label: string; turn: 'strategist' | 'maker' | 'lead' | 'client' | null; next: string }> = {
   draft:        { label: 'Draft',            turn: 'strategist', next: 'Finish the request and send it' },
   brief:        { label: 'Writing the brief', turn: 'maker',     next: 'Write the concepts and send the brief' },
   brief_review: { label: 'Brief to review',  turn: 'strategist', next: 'Review the brief' },
   making:       { label: 'Making the ads',   turn: 'maker',      next: 'Upload the ads and check them' },
+  lead_review:  { label: 'First check',      turn: 'lead',       next: 'Check the ads before the strategist sees them' },
   ads_review:   { label: 'Ads to review',    turn: 'strategist', next: 'Review the ads' },
+  client_review: { label: 'With the client', turn: 'client',     next: 'Approve the ads' },
   done:         { label: 'Done',             turn: null,         next: 'Download the final ads' },
 }
 
@@ -48,8 +50,6 @@ export const inSentence = (label: string) => label.charAt(0).toLowerCase() + lab
 export interface Pick { id: string; image: string; label: string; keep: string }
 export interface Idea { desc: string; link: string; image: string }
 export interface Answers {
-  /** What the strategist decided about each missing brand item. */
-  missing: Record<string, 'get' | 'go'>
   audienceId: string
   toneId: string
   angle: string
@@ -68,14 +68,14 @@ export interface Answers {
   confirmed: boolean
 }
 export const EMPTY_ANSWERS: Answers = {
-  missing: {}, audienceId: '', toneId: '', angle: '', productIds: [], ads: null, sizes: ['4:5', '9:16'], due: '',
+  audienceId: '', toneId: '', angle: '', productIds: [], ads: null, sizes: ['4:5', '9:16'], due: '',
   landing: '', offerMode: '', offer: '', showPrice: '', theme: '', picks: [], ideas: [], note: '', confirmed: false,
 }
 
 export interface Point { feature: string; benefit: string }
 export interface Product { id: string; name: string; url: string | null; price: string | null; photos: string[]; points: Point[] }
 export interface BrandOption { id: string; kind: 'audience' | 'tone'; name: string; body: string }
-export interface Snapshot { audience: BrandOption | null; tone: BrandOption | null; products: Product[]; waiting: string[] }
+export interface Snapshot { audience: BrandOption | null; tone: BrandOption | null; products: Product[] }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const text = (v: unknown, max = 4000) => (typeof v === 'string' ? v.slice(0, max) : '')
@@ -86,10 +86,7 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 export function readAnswers(raw: unknown): Answers {
   const a = rec(raw)
   const ads = Number(a.ads)
-  const missing: Answers['missing'] = {}
-  for (const [k, v] of Object.entries(rec(a.missing))) if (v === 'get' || v === 'go') missing[k.slice(0, 40)] = v
   return {
-    missing,
     audienceId: text(a.audienceId, 40), toneId: text(a.toneId, 40), angle: text(a.angle),
     productIds: [...new Set(arr(a.productIds).filter((x): x is string => typeof x === 'string'))].slice(0, 20),
     ads: a.ads !== null && a.ads !== '' && Number.isInteger(ads) && ads >= 1 && ads <= MAX_ADS ? ads : null,
@@ -108,13 +105,18 @@ export function readAnswers(raw: unknown): Answers {
   }
 }
 
+export const readPin = (raw: unknown): Pin | null => {
+  const { size, x, y } = rec(raw)
+  const ok = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
+  return isSize(size) && ok(x) && ok(y) ? { size, x, y } : null
+}
 export const readPoints = (raw: unknown): Point[] =>
   arr(raw).map(rec).map(p => ({ feature: text(p.feature, 500), benefit: text(p.benefit, 500) })).filter(p => p.feature || p.benefit).slice(0, 12)
 export const readPhotos = (raw: unknown): string[] => [...new Set(arr(raw).map(safeUrl).filter(Boolean))].slice(0, 12)
 
 export const STEPS = ['Brand', 'Audience and tone', 'Products', 'What you need', 'Offer', 'Inspiration', 'Check and send'] as const
 
-/** A missing brand item the strategist has to decide about. */
+/** A brand item we don't have. */
 export interface Gap { key: string; label: string; file: string }
 
 export interface FormContext { gaps: Gap[]; options: BrandOption[]; products: Product[] }
@@ -123,9 +125,10 @@ export interface FormContext { gaps: Gap[]; options: BrandOption[]; products: Pr
 export function requestMissing(a: Answers, ctx: FormContext): { step: number; text: string }[] {
   const out: { step: number; text: string }[] = []
   const need = (step: number, ok: unknown, t: string) => { if (!ok) out.push({ step, text: t }) }
-  for (const g of ctx.gaps) need(0, a.missing[g.key], `Decide what to do about the missing ${inSentence(g.label)}`)
+  for (const g of ctx.gaps) need(0, false, `Add the ${inSentence(g.label)}. We can’t start without it`)
   need(1, ctx.options.some(o => o.kind === 'audience' && o.id === a.audienceId), 'Choose who the ads talk to')
   need(1, ctx.options.some(o => o.kind === 'tone' && o.id === a.toneId), 'Choose a tone')
+  need(1, a.angle.trim(), 'Write the angle')
   const chosen = a.productIds.map(id => ctx.products.find(p => p.id === id)).filter((p): p is Product => !!p)
   need(2, chosen.length, 'Choose at least one product')
   for (const p of chosen) {
@@ -209,10 +212,12 @@ export interface Concept {
   take: string; change: string; notes: string; headline_a: string; headline_b: string; small_text: string; button: string
   photo_url: string | null; layout: Layout; review: Review
 }
-export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_name: string; created_at: string }
+export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_name: string; created_at: string; from_client: boolean; pin: Pin | null }
+/** A spot on one size of an ad, from 0 to 1 across and down. */
+export interface Pin { size: Size; x: number; y: number }
 export interface Question { id: string; question: string; answer: string | null; answered_by: string | null }
 export interface AdFile { size: Size; path: string; url: string }
-export interface Round { id: string; round: number; checks: Check[]; review: Review; files: AdFile[] }
+export interface Round { id: string; round: number; checks: Check[]; lead: Review; review: Review; reviewed_at: string | null; client: 'fix' | null; files: AdFile[] }
 export interface Ad { id: string; concept_id: string; n: number; version: Version; rounds: Round[] }
 
 export function conceptMissing(c: Concept): string[] {
@@ -225,9 +230,23 @@ export function conceptMissing(c: Concept): string[] {
 }
 
 export const roundOf = (ad: Ad, round: number) => ad.rounds.find(r => r.round === round) ?? null
-/** The newest approved try, which is what gets downloaded. */
+/** The try before this one. An ad skips the rounds it wasn't part of, so it isn't always round - 1. */
+export const roundBefore = (ad: Ad, round: number) => ad.rounds.filter(r => r.round < round).sort((a, b) => b.round - a.round)[0] ?? null
+/** The newest try the strategist approved and the client didn't send back. This is what the client sees and what gets downloaded. */
 export const approvedRound = (ad: Ad): Round | null =>
-  [...ad.rounds].sort((a, b) => b.round - a.round).find(r => r.review === 'ok') ?? null
+  [...ad.rounds].sort((a, b) => b.round - a.round).find(r => r.review === 'ok' && r.client !== 'fix') ?? null
+
+export interface AdRound { ad: Ad; r: Round }
+/** The ads to look at now. The client lead gets this round's ads. The strategist gets every ad they
+ *  haven't approved yet: ones the lead passed earlier waited while the others were being fixed. */
+export function toReview(ads: Ad[], stage: 'lead' | 'strategist', round: number, leadPassedAt: string | null): AdRound[] {
+  return ads.flatMap(ad => {
+    const r = stage === 'lead' ? roundOf(ad, round) : roundBefore(ad, Infinity)
+    if (!r) return []
+    const settled = stage === 'strategist' && r.review === 'ok' && r.reviewed_at && leadPassedAt && new Date(r.reviewed_at) < new Date(leadPassedAt)
+    return settled ? [] : [{ ad, r }]
+  })
+}
 export const roundLabel = (round: number) => (round === 1 ? 'QA report' : `Version ${round}`)
 export const roundReady = (r: Round, sizes: Size[]) => sizes.every(s => r.files.some(f => f.size === s)) && checksDone(r.checks)
 
