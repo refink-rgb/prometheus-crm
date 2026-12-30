@@ -8,8 +8,10 @@
 // video or comment belongs to the token's ad.
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/service'
+import { learnRules } from '@/lib/brands/learn-rules'
 import { createNotifications } from '@/lib/notifications'
 import { isPin, isReviewStatus, isReviewToken, isUuid, toCreative, type EvergreenReviewStatus, type Pin } from '@/lib/evergreen'
 
@@ -46,6 +48,12 @@ async function notifyPeople(ad: Ad, author: string, title: string, body: string)
     recipient_id: r.profile_id as string, actor_label: author, type: 'client_feedback' as const, brand_id: ad.brandId,
     title, body: body.slice(0, 140), link: `/evergreen-ads/${ad.id}`,
   })))
+}
+
+/** Anything in the comment that applies beyond this ad becomes a client rule. */
+async function learnFrom(ad: Ad, text: string, about: string) {
+  const { data } = await ad.db.from('evergreen_ad_assignees').select('profile_id').eq('ad_id', ad.id)
+  await learnRules(ad.db, ad.brandId, [{ text, about }], { to: (data ?? []).map(r => r.profile_id as string), link: `/brands/${ad.brandId}?tab=feedback` })
 }
 
 /** A static or video that is on this link. */
@@ -98,6 +106,7 @@ export async function addEvergreenClientComment(
     await clearApproval(ad)
   }
 
+  after(() => learnFrom(ad, text, creative?.media_type === 'video' ? 'a video ad' : 'a static ad'))
   await notifyPeople(ad, author, `${ad.brandName} commented on ${ad.name}`, creative ? `${creative.name}: ${text}` : text)
   refresh(token, ad.id)
   return { ok: true, id: data.id as string }

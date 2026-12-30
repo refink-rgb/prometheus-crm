@@ -22,6 +22,7 @@ import {
   STAGE_COLUMN_TO_TRACK,
   type PipelineEventInput,
 } from '@/lib/events'
+import { learnRules } from '@/lib/brands/learn-rules'
 import { createNotifications } from '@/lib/notifications'
 import { driveThumb } from './drive-thumb'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -861,6 +862,17 @@ export async function addProjectComment(
     commentId: (inserted as { id?: string } | null)?.id ?? null,
     advance: commentTrack !== 'note',
   })
+
+  // Anything in the comment that applies beyond this one piece becomes a client
+  // rule, after the client has their answer.
+  const p = project as FeedbackProject, commentId = (inserted as { id?: string } | null)?.id
+  if (p.brand_id && commentId && content.trim()) {
+    const brandId = p.brand_id
+    after(() => learnRules(supabase, brandId, [{
+      text: content.trim(), projectId: p.id, projectCommentId: commentId,
+      about: commentTrack === 'image' ? 'an ad' : commentTrack === 'lp' ? 'a landing page' : 'the project',
+    }], { to: [(fbTrack === 'creative' ? p.creative_editor_id : p.lp_editor_id) ?? p.created_by], link: `/brands/${brandId}?tab=feedback` }))
+  }
 
   revalidatePath(`/review/${token}`)
 }

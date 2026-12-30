@@ -1,4 +1,6 @@
+import { rulesForPrompt } from '@/lib/brands/rule-reading'
 import type { PastNote, Rule } from '@/lib/requests/rules'
+import CopyRules from './CopyRules'
 import s from './requests.module.css'
 
 /** The client's rules, strictest first, with their own words from past jobs. */
@@ -6,6 +8,7 @@ export default function Rules({ rules, past }: { rules: Rule[]; past: PastNote[]
   return (
     <section className={`card ${s.col}`} aria-label="Client rules">
       <h3>Client rules</h3>
+      {rules.length > 0 && <CopyRules text={rulesForPrompt(rules)} />}
       {!rules.length && !past.length && <p className={s.mu}>None written down for this client yet.</p>}
       {rules.map(r => <div key={r.id} className={s.cm}>
         <b>{r.rule}</b>

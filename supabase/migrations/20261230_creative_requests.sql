@@ -5,7 +5,7 @@
 --
 --   profiles.is_strategist     may use Requests without the rest of the CRM.
 --                              can_edit people have Requests already.
---   brand_request_options      audiences and tones. They belong to the brand, a
+--   brand_request_options      audiences, tones and angles. They belong to the brand, a
 --                              brand can have several, and a request picks one.
 --   brand_products             products with photos and selling points, saved on
 --                              the brand so they are written once.
@@ -37,7 +37,7 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_strategist BOOLEAN NOT N
 CREATE TABLE IF NOT EXISTS public.brand_request_options (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   brand_id   UUID NOT NULL REFERENCES public.brands(id) ON DELETE CASCADE,
-  kind       TEXT NOT NULL CHECK (kind IN ('audience', 'tone')),
+  kind       TEXT NOT NULL CHECK (kind IN ('audience', 'tone', 'angle')),
   name       TEXT NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 120),
   body       TEXT NOT NULL CHECK (length(btrim(body)) BETWEEN 1 AND 4000),
   created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
@@ -199,10 +199,17 @@ CREATE TABLE IF NOT EXISTS public.creative_request_comments (
   pin         JSONB,
   -- Written by the client. Only these are ever shown back to the client.
   from_client BOOLEAN NOT NULL DEFAULT FALSE,
+  -- When the client's words were last read for rules (lib/brands/learn-rules.ts).
+  rules_read_at TIMESTAMPTZ,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (concept_id IS NULL OR round_id IS NULL)
 );
 CREATE INDEX IF NOT EXISTS creative_request_comments_req_idx ON public.creative_request_comments (request_id, created_at);
+
+-- Which note on a request a client rule came from.
+ALTER TABLE public.client_rule_mentions ADD COLUMN IF NOT EXISTS request_comment_id UUID
+  REFERENCES public.creative_request_comments(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_client_rule_mentions_request_comment ON public.client_rule_mentions (request_comment_id);
 
 -- ── access ───────────────────────────────────────────────────────────────
 -- Same posture as the rest of the app: signed-in users read and write, the app

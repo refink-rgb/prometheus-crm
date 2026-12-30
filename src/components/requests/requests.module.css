@@ -157,3 +157,6 @@
 .track li[aria-current] { color: var(--text-primary); font-weight: 700; border-color: var(--accent); }
 @media (max-width: 720px) { .track li:not([aria-current]) { font-size: 0; } .track li[aria-current] { white-space: nowrap; overflow: visible; } }
 .step:disabled { opacity: .5; cursor: not-allowed; }
+
+/* A file input behind its button. The app makes every input full width, which made the page scroll sideways. */
+.file { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }

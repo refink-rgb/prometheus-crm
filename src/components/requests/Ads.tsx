@@ -114,7 +114,7 @@ function BulkUpload({ requestId, sizes, prefix, list }: { requestId: string; siz
     <section className={`card ${s.col}`} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!busy) void add(Array.from(e.dataTransfer.files)) }}>
       <h3>Upload the ads</h3>
       <p>Choose or drop all the files at once. Each one goes to the right ad by its name{first && <>, like <b>{adFileName(prefix, first.ad.n, first.ad.version, sizes[0])}.jpg</b></>}. The size is read from the picture. Uploading an ad again replaces it.</p>
-      <div className={s.rowx}><label className="btn-primary" style={{ cursor: 'pointer', color: '#fff' }}>{busy ? 'Uploading…' : 'Choose files'}<input type="file" className="sr-only" multiple disabled={busy} accept="image/png,image/jpeg,image/webp" onChange={e => { void add(Array.from(e.target.files ?? [])); e.target.value = '' }} /></label><span role="status" className={s.mu}>{state}</span></div>
+      <div className={s.rowx}><label className="btn-primary" style={{ cursor: 'pointer', color: '#fff' }}>{busy ? 'Uploading…' : 'Choose files'}<input type="file" className={s.file} multiple disabled={busy} accept="image/png,image/jpeg,image/webp" onChange={e => { void add(Array.from(e.target.files ?? [])); e.target.value = '' }} /></label><span role="status" className={s.mu}>{state}</span></div>
       {problems.length > 0 && <div className={`${s.box} ${s.boxBad}`} role="alert"><b>These weren’t added</b><ul>{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
     </section>
   )

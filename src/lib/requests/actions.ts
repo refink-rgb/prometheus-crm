@@ -16,9 +16,9 @@ import { isMissingTable, loadBrandReadiness, loadBrandSetup, loadRequest, public
 import { mustHave } from './readiness'
 import { readStore, type StoreProduct } from './store'
 import {
-  approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, LAYOUTS, MIN_AUDIENCE_WORDS, MIN_TONE_WORDS, readAnswers, readChecks,
+  approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, inStore, LAYOUTS, OPTION_WORDS, readAnswers, readChecks,
   readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, toReview, words,
-  type Answers, type BrandOption, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
+  type Answers, type BrandOption, type OptionKind, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
 } from './model'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -107,11 +107,11 @@ export async function deleteDraft(id: string): Promise<Result> {
   return { ok: true }
 }
 
-export async function addBrandOption(brandId: string, kind: 'audience' | 'tone', name: string, body: string): Promise<Result<{ option: BrandOption }>> {
+export async function addBrandOption(brandId: string, kind: OptionKind, name: string, body: string): Promise<Result<{ option: BrandOption }>> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
-  if (!isUuid(brandId) || (kind !== 'audience' && kind !== 'tone')) return no('Choose a brand first.')
-  const n = str(name, 120), b = str(body, 4000), min = kind === 'audience' ? MIN_AUDIENCE_WORDS : MIN_TONE_WORDS
+  if (!isUuid(brandId) || !Object.hasOwn(OPTION_WORDS, kind)) return no('Choose a brand first.')
+  const n = str(name, 120), b = str(body, 4000), min = OPTION_WORDS[kind]
   if (!n) return no('Give it a short name.')
   if (words(b) < min) return no(`Write at least ${min} words. This has ${words(b)}.`)
   const { data, error } = await s.db.from('brand_request_options').insert({ brand_id: brandId, kind, name: n, body: b, created_by: s.me.id }).select('id, kind, name, body').single()
@@ -119,13 +119,22 @@ export async function addBrandOption(brandId: string, kind: 'audience' | 'tone',
   return { ok: true, option: data as BrandOption }
 }
 
+/** The brand's store as it is now. Products we already saved get today's price, so it never goes stale. */
 export async function loadStoreProducts(brandId: string): Promise<Result<{ products: StoreProduct[] }>> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
   if (!isUuid(brandId)) return no('Choose a brand first.')
   const { data } = await s.db.from('brands').select('website').eq('id', brandId).maybeSingle()
   const products = data?.website ? await readStore(data.website) : null
-  return products ? { ok: true, products } : no('We couldn’t read this brand’s store. Add the product by hand.')
+  if (!products) return no('We couldn’t read this brand’s store. Add products by hand, and check that prices are still right.')
+  const { products: saved } = await loadBrandSetup(s.db, brandId)
+  await Promise.all(saved.map(async p => {
+    const price = inStore(p, products)?.price
+    if (!price || price === p.price) return
+    const { error } = await s.db.from('brand_products').update({ price, updated_at: now() }).eq('id', p.id)
+    if (error) console.error('[requests] price update:', error.message)
+  }))
+  return { ok: true, products }
 }
 
 export async function addProduct(brandId: string, input: { name: string; url?: string; price?: string | null; photos?: string[]; features?: string[] }): Promise<Result<{ product: Product }>> {
@@ -148,11 +157,11 @@ export async function addProduct(brandId: string, input: { name: string; url?: s
   return { ok: true, product: toProduct(data) }
 }
 
-export async function saveProduct(productId: string, input: { photos: string[]; points: Point[] }): Promise<Result> {
+export async function saveProduct(productId: string, input: { photos: string[]; points: Point[]; price: string | null }): Promise<Result> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
   if (!isUuid(productId)) return no('That product no longer exists.')
-  const { data, error } = await s.db.from('brand_products').update({ photos: readPhotos(input?.photos), points: readPoints(input?.points), updated_at: now() }).eq('id', productId).select('id')
+  const { data, error } = await s.db.from('brand_products').update({ photos: readPhotos(input?.photos), points: readPoints(input?.points), price: str(input?.price, 40) || null, updated_at: now() }).eq('id', productId).select('id')
   if (error) return failed(error, 'Product not saved.')
   return data?.length ? { ok: true } : no('That product no longer exists.')
 }
@@ -196,6 +205,7 @@ export async function sendRequest(id: string): Promise<Result> {
   const snapshot: Snapshot = {
     audience: ctx.options.find(o => o.id === answers.audienceId) ?? null,
     tone: ctx.options.find(o => o.id === answers.toneId) ?? null,
+    angle: ctx.options.find(o => o.id === answers.angleId) ?? null,
     products,
   }
 

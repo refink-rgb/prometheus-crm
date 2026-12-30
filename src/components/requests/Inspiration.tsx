@@ -63,7 +63,7 @@ export default function Inspiration({ requestId, a, set }: { requestId: string; 
         </div>)}
         {a.ideas.map((x, i) => <div key={i} className={s.picked}>
           <div className={s.col}>{x.image ? <Zoom src={x.image} alt={`Picture for your idea ${i + 1}`} /> : <div className={s.empty} style={{ aspectRatio: '4 / 5' }}>No picture</div>}
-            <label className={s.link} style={{ cursor: 'pointer' }}>{busy === i ? 'Uploading…' : 'Upload'}<input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp" disabled={busy >= 0} onChange={e => void upload(i, e.target.files?.[0])} /></label></div>
+            <label className={s.link} style={{ cursor: 'pointer' }}>{busy === i ? 'Uploading…' : 'Upload'}<input type="file" className={s.file} accept="image/png,image/jpeg,image/webp" disabled={busy >= 0} onChange={e => void upload(i, e.target.files?.[0])} /></label></div>
           <div className={s.col}><label className={s.field}><span>Your own idea {i + 1}</span><textarea value={x.desc} placeholder="Describe the ad you have in mind" onChange={e => idea(i, { desc: e.target.value })} /></label>
             <input aria-label={`Link for your idea ${i + 1}`} value={x.link} placeholder="Link, if you have one" onChange={e => idea(i, { link: e.target.value })} /></div>
           <button type="button" className={s.link} onClick={() => set({ ideas: a.ideas.filter((_, j) => j !== i) })}>Remove</button>

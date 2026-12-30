@@ -1,4 +1,4 @@
-import { describeAds, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
+import { describeAds, money, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
 import type { RequestRow } from '@/lib/requests/server'
 import Zoom from './Zoom'
 import s from './requests.module.css'
@@ -8,7 +8,7 @@ export default function SentRequest({ request, answers: a, snapshot }: { request
   const rows: [string, React.ReactNode][] = [
     ['Talking to', snapshot?.audience && <><b>{snapshot.audience.name}</b><br />{snapshot.audience.body}</>],
     ['Tone', snapshot?.tone && <><b>{snapshot.tone.name}</b><br />{snapshot.tone.body}</>],
-    ['Angle', a.angle],
+    ['Angle', snapshot?.angle && <><b>{snapshot.angle.name}</b><br />{snapshot.angle.body}</>],
     ['Ads', describeAds(request.ad_count, request.sizes.length)],
     ['Sizes', request.sizes.join(', ')],
     ['Leads to', safeUrl(a.landing) && <a className={s.link} href={safeUrl(a.landing)} target="_blank" rel="noreferrer">{a.landing}</a>],
@@ -23,7 +23,7 @@ export default function SentRequest({ request, answers: a, snapshot }: { request
       <h2>Products</h2>
       {snapshot?.products.map(p => <article key={p.id} className={s.prod}>
         <div>{p.photos[0] && <Zoom src={p.photos[0]} alt={p.name} className={s.photoMain} />}</div>
-        <div className={s.col}><h3>{p.name}</h3><table className={s.words}><tbody>{p.points.map((x, i) => <tr key={i}><th scope="row" style={{ width: '45%' }}>{x.feature}</th><td>{x.benefit}</td></tr>)}</tbody></table></div>
+        <div className={s.col}><h3>{p.name}</h3>{p.price && <p className={s.mu}>Price when this was sent: {money(p.price)}</p>}<table className={s.words}><tbody>{p.points.map((x, i) => <tr key={i}><th scope="row" style={{ width: '45%' }}>{x.feature}</th><td>{x.benefit}</td></tr>)}</tbody></table></div>
       </article>)}
       <h2>Ideas</h2>
       <div className={s.gal}>

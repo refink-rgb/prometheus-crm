@@ -38,8 +38,9 @@ export default function UnsortedClientFeedback({
             Unsorted client feedback <span className="cr-count">· {comments.length}</span>
           </h2>
           <p className="bp-purpose">
-            Comments from review links not yet sorted. If it should hold for all future work, save it as a rule, or as one
-            more time they told us a rule we have. If it was only about that piece, mark it one-off.
+            New comments that apply to future work become rules by themselves. These look like they were about one piece, or
+            couldn’t be read. If one should hold for all future work, save it as a rule, or as one more time they
+            told us a rule we have. Otherwise mark it one-off.
           </p>
         </div>
       </div>

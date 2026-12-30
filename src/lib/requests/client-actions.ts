@@ -4,7 +4,9 @@
 
 import { createHash } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { isUuid } from '@/lib/brand-docs'
+import { learnFromRequests } from '@/lib/brands/learn-rules'
 import { createNotifications } from '@/lib/notifications'
 import { createServiceClient } from '@/lib/supabase/service'
 import { clientView } from './client'
@@ -77,6 +79,7 @@ export async function askForChanges(id: string, seen: string[], notes: Record<st
   if (!data?.length) return MOVED
   const mark = await db.from('creative_request_rounds').update({ client_review: 'fix' }).in('id', asked.map(x => x.roundId))
   if (mark.error) console.error('[requests] marking what the client sent back:', mark.error.message)
+  after(() => learnFromRequests(db, d.request.brand_id, { to: [d.request.strategist_id, d.request.lead_id, d.request.maker_id], link: `/requests/${id}` }))
   await tellTeam(d, me.name, `The client wants changes to ${asked.length} ad${asked.length === 1 ? '' : 's'}`)
   refresh(id)
   return { ok: true }

@@ -1,6 +1,6 @@
 'use client'
-// The request form. Answers save as the strategist goes; audiences, tones and
-// products save on the brand, so the next request starts with them filled in.
+// The request form. Answers save as the strategist goes; audiences, tones, angles
+// and products save on the brand, so the next request starts with them filled in.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -10,8 +10,8 @@ import { uploadImage } from '@/lib/requests/upload'
 import type { StoreProduct } from '@/lib/requests/store'
 import type { Readiness } from '@/lib/requests/readiness'
 import {
-  describeAds, inSentence, MAX_ADS, MIN_AUDIENCE_WORDS, MIN_TONE_WORDS, requestMissing, SIZES, STEPS, words,
-  type Answers, type BrandOption, type Gap, type Product,
+  describeAds, inSentence, inStore, MAX_ADS, money, OPTION_WORDS, requestMissing, SIZES, STEPS, words,
+  type Answers, type BrandOption, type Gap, type OptionKind, type Product,
 } from '@/lib/requests/model'
 import BrandChecklist from './BrandChecklist'
 import Inspiration from './Inspiration'
@@ -59,6 +59,23 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
   const set: Set = patch => { const next = { ...latest.current.a, ...patch }; latest.current.a = next; setA(next); setError(''); queue() }
   const setName = (v: string) => { latest.current.title = v; setTitle(v); queue() }
 
+  // The store is read when the form opens, so prices are today's on every step.
+  const [store, setStore] = useState<StoreProduct[] | null>(null)
+  const [storeNote, setStoreNote] = useState('Reading the brand’s store…')
+  const blocked = gaps.length > 0
+  useEffect(() => {
+    if (blocked) return
+    let live = true
+    loadStoreProducts(brand.id).then(r => {
+      if (!live) return
+      if (!r.ok) { setStoreNote(r.error); return }
+      setStore(r.products); setStoreNote('')
+      setProducts(ps => ps.map(p => ({ ...p, price: inStore(p, r.products)?.price ?? p.price })))
+      for (const [id, p] of pendingProducts.current) pendingProducts.current.set(id, { ...p, price: inStore(p, r.products)?.price ?? p.price })
+    }, () => live && setStoreNote('We couldn’t read this brand’s store. Add products by hand, and check that prices are still right.'))
+    return () => { live = false }
+  }, [brand.id, blocked])
+
   // Products save on their own row, a moment after the last keystroke.
   const productTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const pendingProducts = useRef(new Map<string, Product>())
@@ -73,7 +90,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
       removeEventListener('beforeunload', warn)
       clearTimeout(timer.current)
       if (dirty.current) void saveDraft(requestId, newest.current.title, newest.current.a)
-      for (const [id, p] of products) void saveProduct(id, { photos: p.photos, points: p.points })
+      for (const [id, p] of products) void saveProduct(id, { photos: p.photos, points: p.points, price: p.price })
     }
   }, [requestId])
 
@@ -85,7 +102,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
     const p = pendingProducts.current.get(id)
     if (!p) return true
     pendingProducts.current.delete(id)
-    const r = await saveProduct(id, { photos: p.photos, points: p.points }).catch(() => ({ ok: false as const, error: 'Product not saved. Check your connection.' }))
+    const r = await saveProduct(id, { photos: p.photos, points: p.points, price: p.price }).catch(() => ({ ok: false as const, error: 'Product not saved. Check your connection.' }))
     if (!r.ok) { if (!pendingProducts.current.has(id)) pendingProducts.current.set(id, p); setState({ text: r.error, bad: true }); return false }
     if (!dirty.current && !running.current && !pendingProducts.current.size) setState({ text: 'All answers saved' })
     return true
@@ -111,12 +128,12 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
     setError(r?.error ?? 'It didn’t send. Your answers are still here. Try again.')
   }
   const remove = async () => {
-    if (!(await confirm({ title: 'Delete this draft?', message: 'Your answers for this request are removed. Audiences, tones and products stay on the brand.', confirmLabel: 'Delete draft', danger: true }))) return
+    if (!(await confirm({ title: 'Delete this draft?', message: 'Your answers for this request are removed. Audiences, tones, angles and products stay on the brand.', confirmLabel: 'Delete draft', danger: true }))) return
     const r = await deleteDraft(requestId)
     if (r.ok) { dirty.current = false; router.push('/requests') } else setError(r.error)
   }
 
-  const audience = options.find(o => o.id === a.audienceId), tone = options.find(o => o.id === a.toneId)
+  const audience = options.find(o => o.id === a.audienceId), tone = options.find(o => o.id === a.toneId), angle = options.find(o => o.id === a.angleId)
   return (
     <>
       <nav aria-label="Form steps">
@@ -142,10 +159,10 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
       {step === 1 && <div className={s.col16}>
         <OptionPicker kind="audience" title="Who are the ads talking to?" brandId={brand.id} options={options} value={a.audienceId} onPick={id => set({ audienceId: id })} onAdded={o => setOptions(x => [...x, o])} />
         <OptionPicker kind="tone" title="How should the ads sound?" brandId={brand.id} options={options} value={a.toneId} onPick={id => set({ toneId: id })} onAdded={o => setOptions(x => [...x, o])} />
-        <label className={s.field}><span>What’s the angle? <small>The one idea every ad should land</small></span><textarea value={a.angle} onChange={e => set({ angle: e.target.value })} placeholder="The gift he wouldn’t buy himself" /></label>
+        <OptionPicker kind="angle" title="What’s the angle?" hint="The one idea every ad should land." brandId={brand.id} options={options} value={a.angleId} onPick={id => set({ angleId: id })} onAdded={o => setOptions(x => [...x, o])} />
       </div>}
 
-      {step === 2 && <Products requestId={requestId} brandId={brand.id} products={products} chosen={a.productIds}
+      {step === 2 && <Products requestId={requestId} brandId={brand.id} store={store} note={storeNote} products={products} chosen={a.productIds}
         onAdd={p => { setProducts(ps => (ps.some(x => x.id === p.id) ? ps : [...ps, p])); if (!latest.current.a.productIds.includes(p.id)) set({ productIds: [...latest.current.a.productIds, p.id] }) }}
         onRemove={id => set({ productIds: a.productIds.filter(x => x !== id) })} onChange={changeProduct} />}
 
@@ -176,8 +193,8 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
           <ul>{missing.filter(m => m.step < 6).map((m, i) => <li key={i}>{m.text}. <button type="button" className={s.link} onClick={() => go(m.step)}>Go to {STEPS[m.step].toLowerCase()}</button></li>)}</ul></div>}
         <table className={s.words}><tbody>
           {([
-            ['Brand', brand.name, 0], ['Talking to', audience?.name, 1], ['Tone', tone?.name, 1], ['Angle', a.angle.trim(), 1],
-            ['Products', a.productIds.map(id => products.find(p => p.id === id)?.name).filter(Boolean).join(', '), 2],
+            ['Brand', brand.name, 0], ['Talking to', audience?.name, 1], ['Tone', tone?.name, 1], ['Angle', angle?.name, 1],
+            ['Products', a.productIds.map(id => products.find(p => p.id === id)).filter(p => !!p).map(p => (p.price ? `${p.name}, now ${money(p.price)}` : p.name)).join('\n'), 2],
             ['Ads', describeAds(a.ads, a.sizes.length), 3], ['Needed by', a.due, 3], ['Leads to', a.landing, 3],
             ['Offer', a.offerMode === 'none' ? 'No offer' : a.offer, 4], ['Price in ads', a.showPrice === 'yes' ? 'Yes' : a.showPrice === 'no' ? 'No' : '', 4],
             ['Ideas', a.picks.length + a.ideas.length ? `${a.picks.length} from the library, ${a.ideas.length} of your own` : '', 5],
@@ -205,8 +222,14 @@ function Radios<T extends string>({ name, legend, value, options, onChange }: { 
     <div className={s.optsRow}>{options.map(([v, t]) => <label key={v} className={s.opt}><input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />{t}</label>)}</div></fieldset>
 }
 
-function OptionPicker({ kind, title, brandId, options, value, onPick, onAdded }: {
-  kind: 'audience' | 'tone'; title: string; brandId: string; options: BrandOption[]; value: string; onPick: (id: string) => void; onAdded: (o: BrandOption) => void
+const OPTION_TEXT: Record<OptionKind, { name: string; body: string }> = {
+  audience: { name: 'Women buying a gift for their partner', body: 'Who they are, what they want and what stops them' },
+  tone: { name: 'Confident and warm', body: 'How it sounds, and what it never sounds like' },
+  angle: { name: 'The gift he wouldn’t buy himself', body: 'What the ads lead with, and why this audience cares' },
+}
+
+function OptionPicker({ kind, title, hint, brandId, options, value, onPick, onAdded }: {
+  kind: OptionKind; title: string; hint?: string; brandId: string; options: BrandOption[]; value: string; onPick: (id: string) => void; onAdded: (o: BrandOption) => void
 }) {
   const mine = options.filter(o => o.kind === kind)
   const [adding, setAdding] = useState(false)
@@ -214,7 +237,7 @@ function OptionPicker({ kind, title, brandId, options, value, onPick, onAdded }:
   const [body, setBody] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const min = kind === 'audience' ? MIN_AUDIENCE_WORDS : MIN_TONE_WORDS
+  const min = OPTION_WORDS[kind]
   const save = async () => {
     setBusy(true); setError('')
     const r = await addBrandOption(brandId, kind, name, body).catch(() => ({ ok: false as const, error: 'Not saved. Try again.' }))
@@ -225,11 +248,12 @@ function OptionPicker({ kind, title, brandId, options, value, onPick, onAdded }:
   return (
     <section className={`card ${s.col16}`}>
       <h3>{title}</h3>
+      {hint && <p className={s.mu}>{hint}</p>}
       {mine.length > 0 ? <div className={s.opts}>{mine.map(o => <label key={o.id} className={s.opt}><input type="radio" name={kind} checked={value === o.id} onChange={() => onPick(o.id)} /><span><b>{o.name}</b><span className={`${s.mu} ${s.sm}`}>{o.body}</span></span></label>)}</div>
         : <p className={s.mu}>This brand has no saved {kind} yet. Add the first one, and it’s here for every request after this.</p>}
       {!adding ? <div><button type="button" className="btn-secondary" onClick={() => setAdding(true)}>+ New {kind}</button></div> : <div className={s.col16}>
-        <label className={s.field}><span>Short name</span><input value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder={kind === 'audience' ? 'Women buying a gift for their partner' : 'Confident and warm'} /></label>
-        <label className={s.field}><span>{kind === 'audience' ? 'Who they are, what they want and what stops them' : 'How it sounds, and what it never sounds like'} <small>{words(body)} of at least {min} words</small></span><textarea value={body} rows={5} onChange={e => setBody(e.target.value)} /></label>
+        <label className={s.field}><span>Short name</span><input value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder={OPTION_TEXT[kind].name} /></label>
+        <label className={s.field}><span>{OPTION_TEXT[kind].body} <small>{words(body)} of at least {min} words</small></span><textarea value={body} rows={5} onChange={e => setBody(e.target.value)} /></label>
         {error && <p className={s.bad} role="alert">{error}</p>}
         <div className={s.rowx}><button type="button" className="btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : `Save ${kind}`}</button><button type="button" className="btn-secondary" onClick={() => setAdding(false)}>Cancel</button></div>
       </div>}
@@ -237,20 +261,13 @@ function OptionPicker({ kind, title, brandId, options, value, onPick, onAdded }:
   )
 }
 
-function Products({ requestId, brandId, products, chosen, onAdd, onRemove, onChange }: {
-  requestId: string; brandId: string; products: Product[]; chosen: string[]
+function Products({ requestId, brandId, store, note, products, chosen, onAdd, onRemove, onChange }: {
+  requestId: string; brandId: string; store: StoreProduct[] | null; note: string; products: Product[]; chosen: string[]
   onAdd: (p: Product) => void; onRemove: (id: string) => void; onChange: (id: string, change: (p: Product) => Product) => void
 }) {
-  const [store, setStore] = useState<StoreProduct[] | null>(null)
-  const [note, setNote] = useState('Reading the brand’s store…')
   const [own, setOwn] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => {
-    let live = true
-    loadStoreProducts(brandId).then(r => { if (!live) return; if (r.ok) { setStore(r.products); setNote('') } else setNote(r.error) }, () => live && setNote('We couldn’t read this brand’s store. Add the product by hand.'))
-    return () => { live = false }
-  }, [brandId])
 
   const key = (n: string) => n.trim().toLowerCase()
   const saved = products.filter(p => !chosen.includes(p.id))
@@ -298,10 +315,13 @@ function Products({ requestId, brandId, products, chosen, onAdd, onRemove, onCha
           <div>
             {p.photos[0] ? <Zoom src={p.photos[0]} alt={p.name} className={s.photoMain} /> : <div className={s.empty} style={{ aspectRatio: 1 }}>No photo yet</div>}
             {p.photos.length > 0 && <div className={s.photos}>{p.photos.map((u, i) => <div key={u} className={s.ph}><Zoom src={u} alt={`${p.name}, photo ${i + 1}`} /><button type="button" className={s.phx} aria-label={`Remove photo ${i + 1} of ${p.name}`} onClick={() => onChange(p.id, x => ({ ...x, photos: x.photos.filter(y => y !== u) }))}>×</button></div>)}</div>}
-            <label className="btn-secondary" style={{ marginTop: 10, display: 'inline-block', cursor: 'pointer' }}>{busy === p.id ? 'Uploading…' : 'Upload photos'}<input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp" multiple disabled={!!busy} onChange={e => { void upload(p.id, e.target.files) }} /></label>
+            <label className="btn-secondary" style={{ marginTop: 10, display: 'inline-block', cursor: 'pointer' }}>{busy === p.id ? 'Uploading…' : 'Upload photos'}<input type="file" className={s.file} accept="image/png,image/jpeg,image/webp" multiple disabled={!!busy} onChange={e => { void upload(p.id, e.target.files) }} /></label>
           </div>
           <div className={s.col}>
-            <div className={s.spread}><h3>{p.name}{p.price ? <span className={s.mu}> {/^\d/.test(p.price) ? `$${p.price}` : p.price}</span> : null}</h3><button type="button" className={s.link} onClick={() => onRemove(p.id)}>Remove</button></div>
+            <div className={s.spread}><h3>{p.name}</h3><button type="button" className={s.link} onClick={() => onRemove(p.id)}>Remove</button></div>
+            {store && inStore(p, store)?.price && p.price
+              ? <p><b>Current price</b> <span style={{ fontSize: 20, fontWeight: 700 }}>{money(p.price)}</span> <span className={`${s.mu} ${s.sm}`}>From the store today</span></p>
+              : <label className={s.field} style={{ maxWidth: 220 }}><span>Current price</span><input value={p.price ?? ''} maxLength={40} placeholder="$32" onChange={e => { const price = e.target.value; onChange(p.id, x => ({ ...x, price })) }} /></label>}
             <p className={`${s.mu} ${s.sm}`}>Selling points: what it has, and why the buyer cares. Points from the store can be wrong, so check them.</p>
             {(p.points.length ? p.points : [{ feature: '', benefit: '' }]).map((pt, i) => {
               const put = (patch: Partial<typeof pt>) => onChange(p.id, x => { const pts = x.points.length ? [...x.points] : [{ feature: '', benefit: '' }]; pts[i] = { ...pts[i], ...patch }; return { ...x, points: pts } })

@@ -107,14 +107,14 @@ function ConceptEditor({ requestId, c, photos, comments, saving }: { requestId: 
         <div className={s.spread}><h3>Concept {c.n}</h3><span role="status" className={`${s.sm} ${s.mu}`}>{state}</span></div>
         <Pictures c={d} />
         <div className={s.rowx}>
-          <label className="btn-secondary" style={{ cursor: 'pointer' }}>{d.reference_url ? 'Change the reference' : 'Upload a reference'}<input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp" onChange={e => void upload(e.target.files?.[0], 'reference_url')} /></label>
+          <label className="btn-secondary" style={{ cursor: 'pointer' }}>{d.reference_url ? 'Change the reference' : 'Upload a reference'}<input type="file" className={s.file} accept="image/png,image/jpeg,image/webp" onChange={e => void upload(e.target.files?.[0], 'reference_url')} /></label>
           <select aria-label={`Layout of concept ${c.n}`} style={{ width: 'auto' }} value={d.layout} onChange={e => set({ layout: e.target.value })}>{LAYOUTS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}</select>
         </div>
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, marginBottom: 6 }}>Product photo</legend>
           <div className={s.rowx}>{pics.map(p => <label key={p.url} className={s.opt} style={{ padding: 6 }}><input type="radio" name={`ph${c.id}`} checked={d.photo_url === p.url} onChange={() => set({ photo_url: p.url })} />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={p.url} alt={p.name} width={56} height={56} style={{ objectFit: 'contain', background: '#fff', borderRadius: 4 }} /></label>)}
-            <label className="btn-secondary" style={{ cursor: 'pointer' }}>Upload another<input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp" onChange={e => void upload(e.target.files?.[0], 'photo_url')} /></label></div>
+            <label className="btn-secondary" style={{ cursor: 'pointer' }}>Upload another<input type="file" className={s.file} accept="image/png,image/jpeg,image/webp" onChange={e => void upload(e.target.files?.[0], 'photo_url')} /></label></div>
         </fieldset>
         {field('name', 'Name', 'One tall shoe, one big line')}
         {field('why', 'Why it should work', 'The shoe fills the ad, so quality is the first thing she sees', true)}

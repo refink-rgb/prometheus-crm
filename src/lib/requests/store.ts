@@ -36,10 +36,12 @@ export async function readStore(website: string): Promise<StoreProduct[] | null>
     if (!Array.isArray(data?.products)) return null
     return data.products.map(p => {
       const images = (Array.isArray(p.images) ? p.images : []) as { src?: string }[]
-      const price = (Array.isArray(p.variants) ? p.variants[0] : null) as { price?: string } | null
+      // One price per size or color. When they differ, say so instead of picking one.
+      const prices = ((Array.isArray(p.variants) ? p.variants : []) as { price?: unknown }[]).map(v => String(v.price ?? '')).filter(v => Number(v) > 0).sort((a, b) => Number(a) - Number(b))
+      const low = prices[0], high = prices.at(-1)
       return {
         name: String(p.title ?? '').slice(0, 200), url: `${origin}/products/${encodeURIComponent(String(p.handle ?? ''))}`,
-        price: price?.price ? String(price.price) : null,
+        price: low && high ? (Number(low) === Number(high) ? low : `${low} to ${high}`) : null,
         photos: images.map(i => i.src).filter((s): s is string => typeof s === 'string' && s.startsWith('https://')).slice(0, 8),
         features: bullets(p.body_html),
       }

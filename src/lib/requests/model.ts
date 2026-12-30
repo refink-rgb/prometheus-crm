@@ -40,6 +40,8 @@ export const LAYOUTS: { id: Layout; label: string }[] = [
 export const MAX_ADS = 100
 export const MIN_AUDIENCE_WORDS = 40
 export const MIN_TONE_WORDS = 15
+export const MIN_ANGLE_WORDS = 15
+export const OPTION_WORDS: Record<OptionKind, number> = { audience: MIN_AUDIENCE_WORDS, tone: MIN_TONE_WORDS, angle: MIN_ANGLE_WORDS }
 export const words = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0)
 
 /** "Brand DNA" inside a sentence is "brand DNA". */
@@ -52,7 +54,7 @@ export interface Idea { desc: string; link: string; image: string }
 export interface Answers {
   audienceId: string
   toneId: string
-  angle: string
+  angleId: string
   productIds: string[]
   ads: number | null
   sizes: Size[]
@@ -68,14 +70,15 @@ export interface Answers {
   confirmed: boolean
 }
 export const EMPTY_ANSWERS: Answers = {
-  audienceId: '', toneId: '', angle: '', productIds: [], ads: null, sizes: ['4:5', '9:16'], due: '',
+  audienceId: '', toneId: '', angleId: '', productIds: [], ads: null, sizes: ['4:5', '9:16'], due: '',
   landing: '', offerMode: '', offer: '', showPrice: '', theme: '', picks: [], ideas: [], note: '', confirmed: false,
 }
 
 export interface Point { feature: string; benefit: string }
 export interface Product { id: string; name: string; url: string | null; price: string | null; photos: string[]; points: Point[] }
-export interface BrandOption { id: string; kind: 'audience' | 'tone'; name: string; body: string }
-export interface Snapshot { audience: BrandOption | null; tone: BrandOption | null; products: Product[] }
+export type OptionKind = 'audience' | 'tone' | 'angle'
+export interface BrandOption { id: string; kind: OptionKind; name: string; body: string }
+export interface Snapshot { audience: BrandOption | null; tone: BrandOption | null; angle: BrandOption | null; products: Product[] }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const text = (v: unknown, max = 4000) => (typeof v === 'string' ? v.slice(0, max) : '')
@@ -87,7 +90,7 @@ export function readAnswers(raw: unknown): Answers {
   const a = rec(raw)
   const ads = Number(a.ads)
   return {
-    audienceId: text(a.audienceId, 40), toneId: text(a.toneId, 40), angle: text(a.angle),
+    audienceId: text(a.audienceId, 40), toneId: text(a.toneId, 40), angleId: text(a.angleId, 40),
     productIds: [...new Set(arr(a.productIds).filter((x): x is string => typeof x === 'string'))].slice(0, 20),
     ads: a.ads !== null && a.ads !== '' && Number.isInteger(ads) && ads >= 1 && ads <= MAX_ADS ? ads : null,
     sizes: Array.isArray(a.sizes) ? SIZES.map(s => s.id).filter(s => (a.sizes as unknown[]).includes(s)) : [...EMPTY_ANSWERS.sizes],
@@ -110,11 +113,16 @@ export const readPin = (raw: unknown): Pin | null => {
   const ok = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
   return isSize(size) && ok(x) && ok(y) ? { size, x, y } : null
 }
+/** "32.00" is "$32.00". A price someone wrote out themselves stays as they wrote it. */
+export const money = (price: string) => (/^[\d.,]+( to [\d.,]+)?$/.test(price.trim()) ? price.trim().replace(/[\d.,]+/g, '$$$&') : price.trim())
 export const readPoints = (raw: unknown): Point[] =>
   arr(raw).map(rec).map(p => ({ feature: text(p.feature, 500), benefit: text(p.benefit, 500) })).filter(p => p.feature || p.benefit).slice(0, 12)
+/** The same product in the brand's store. */
+export const inStore = <T extends { url: string; name: string }>(p: { name: string; url: string | null }, store: T[]): T | undefined =>
+  store.find(x => x.url === p.url) ?? store.find(x => x.name.trim().toLowerCase() === p.name.trim().toLowerCase())
 export const readPhotos = (raw: unknown): string[] => [...new Set(arr(raw).map(safeUrl).filter(Boolean))].slice(0, 12)
 
-export const STEPS = ['Brand', 'Audience and tone', 'Products', 'What you need', 'Offer', 'Inspiration', 'Check and send'] as const
+export const STEPS = ['Brand', 'Audience and angle', 'Products', 'What you need', 'Offer', 'Inspiration', 'Check and send'] as const
 
 /** A brand item we don't have. */
 export interface Gap { key: string; label: string; file: string }
@@ -128,12 +136,13 @@ export function requestMissing(a: Answers, ctx: FormContext): { step: number; te
   for (const g of ctx.gaps) need(0, false, `Add the ${inSentence(g.label)}. We can’t start without it`)
   need(1, ctx.options.some(o => o.kind === 'audience' && o.id === a.audienceId), 'Choose who the ads talk to')
   need(1, ctx.options.some(o => o.kind === 'tone' && o.id === a.toneId), 'Choose a tone')
-  need(1, a.angle.trim(), 'Write the angle')
+  need(1, ctx.options.some(o => o.kind === 'angle' && o.id === a.angleId), 'Choose the angle')
   const chosen = a.productIds.map(id => ctx.products.find(p => p.id === id)).filter((p): p is Product => !!p)
   need(2, chosen.length, 'Choose at least one product')
   for (const p of chosen) {
     need(2, p.photos.length, `Add a photo of ${p.name}`)
     need(2, p.points.some(x => x.feature.trim() && x.benefit.trim()), `Write one selling point for ${p.name}, with its benefit`)
+    need(2, a.showPrice !== 'yes' || p.price?.trim(), `Add the current price of ${p.name}, since the ads can show it`)
   }
   need(3, a.ads, `Say how many ads you need, from 1 to ${MAX_ADS}`)
   need(3, a.sizes.length, 'Choose at least one size')

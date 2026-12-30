@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, readAnswers, readChecks,
+  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, inStore, money, readAnswers, readChecks,
   requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
 } from './model'
 import { brandReadiness, mustHave } from './readiness'
@@ -39,19 +39,28 @@ test('the size comes from the shape of the picture', () => {
 })
 
 const product: Product = { id: 'p', name: 'Shoe', url: null, price: null, photos: ['https://x.test/a.jpg'], points: [{ feature: 'Leather', benefit: 'Lasts' }] }
-const ctx = { gaps: [], products: [product], options: [{ id: 'a', kind: 'audience' as const, name: 'A', body: '' }, { id: 't', kind: 'tone' as const, name: 'T', body: '' }] }
-const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', angle: 'The gift that lasts', productIds: ['p'], ads: 20, due: '2027-01-05', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
+const ctx = { gaps: [], products: [product], options: [{ id: 'a', kind: 'audience' as const, name: 'A', body: '' }, { id: 't', kind: 'tone' as const, name: 'T', body: '' }, { id: 'g', kind: 'angle' as const, name: 'G', body: '' }] }
+const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', angleId: 'g', productIds: ['p'], ads: 20, due: '2027-01-05', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
 
 test('a finished form has nothing missing; each hole is named on its step', () => {
   assert.deepEqual(requestMissing(full, ctx), [])
   const steps = (a: Partial<Answers>, c = ctx) => requestMissing({ ...full, ...a }, c).map(m => m.step)
   assert.deepEqual(steps({ audienceId: 't' }), [1], 'a tone is not an audience')
-  assert.deepEqual(steps({ angle: ' ' }), [1])
+  assert.deepEqual(steps({ angleId: 'gone' }), [1])
   assert.deepEqual(steps({ productIds: ['gone'] }), [2])
   assert.deepEqual(steps({}, { ...ctx, products: [{ ...product, photos: [], points: [{ feature: 'Leather', benefit: '' }] }] }), [2, 2])
   assert.deepEqual(steps({ offerMode: 'offer' }), [4])
+  assert.deepEqual(steps({ showPrice: 'yes' }), [2], 'a price in the ads needs the price')
   assert.deepEqual(steps({ landing: 'javascript:alert(1)' }), [3])
   assert.deepEqual(steps({ ideas: [{ desc: ' ', link: '', image: '' }] }), [5, 5])
+})
+
+test('prices read well, and a product is found in the store by page or name', () => {
+  assert.deepEqual(['32.00', '30.00 to 45.00', '1,200', '$32', '32 EUR', 'From 32'].map(money), ['$32.00', '$30.00 to $45.00', '$1,200', '$32', '32 EUR', 'From 32'])
+  const store = [{ name: 'Shoe', url: 'https://x.test/1' }, { name: 'Boot', url: 'https://x.test/2' }]
+  assert.equal(inStore({ name: 'Renamed', url: 'https://x.test/2' }, store)?.name, 'Boot')
+  assert.equal(inStore({ name: ' shoe', url: null }, store)?.name, 'Shoe')
+  assert.equal(inStore({ name: 'Hat', url: null }, store), undefined)
 })
 
 test('nothing starts while a brand item is missing', () => {
