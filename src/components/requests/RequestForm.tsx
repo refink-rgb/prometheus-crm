@@ -279,11 +279,13 @@ function Products({ requestId, brandId, store, note, products, chosen, onAdd, on
     const p = fromStore.find(x => x.url === v.slice(2))
     if (p) await create(p)
   }
+  // Typing the name of something the store sells adds the store's own product.
+  const byHand = (name: string) => void create(inStore({ name, url: null }, store ?? []) ?? { name })
   const create = async (p: { name: string; url?: string; price?: string | null; photos?: string[]; features?: string[] }) => {
     setBusy('add')
     const r = await addProduct(brandId, p).catch(() => ({ ok: false as const, error: 'Could not add the product. Try again.' }))
     setBusy('')
-    if (r.ok) { onAdd(r.product); setOwn(null) } else setError(r.error)
+    if (r.ok) { onAdd({ ...r.product, price: inStore(r.product, store ?? [])?.price ?? r.product.price }); setOwn(null) } else setError(r.error)
   }
   const upload = async (id: string, files: FileList | null) => {
     setError('')
@@ -308,9 +310,11 @@ function Products({ requestId, brandId, store, note, products, chosen, onAdd, on
         <button type="button" className="btn-secondary" style={{ alignSelf: 'flex-end' }} onClick={() => setOwn('')}>+ Add by hand</button>
       </div>
       {note && <p className={`${s.mu} ${s.sm}`} role="status">{note}</p>}
-      {own !== null && <div className={s.rowx}><input aria-label="Product name" style={{ flex: '1 1 260px', width: 'auto' }} value={own} onChange={e => setOwn(e.target.value)} placeholder="Product name" /><button type="button" className="btn-primary" disabled={!own.trim() || busy === 'add'} onClick={() => void create({ name: own })}>Add</button><button type="button" className="btn-secondary" onClick={() => setOwn(null)}>Cancel</button></div>}
+      {own !== null && <div className={s.rowx}><input aria-label="Product name" style={{ flex: '1 1 260px', width: 'auto' }} value={own} onChange={e => setOwn(e.target.value)} placeholder="Product name" /><button type="button" className="btn-primary" disabled={!own.trim() || busy === 'add'} onClick={() => byHand(own)}>Add</button><button type="button" className="btn-secondary" onClick={() => setOwn(null)}>Cancel</button></div>}
       {error && <p className={s.bad} role="alert">{error}</p>}
-      {list.map(p => (
+      {list.map(p => {
+        const storePrice = inStore(p, store ?? [])?.price
+        return (
         <article key={p.id} className={s.prod}>
           <div>
             {p.photos[0] ? <Zoom src={p.photos[0]} alt={p.name} className={s.photoMain} /> : <div className={s.empty} style={{ aspectRatio: 1 }}>No photo yet</div>}
@@ -319,8 +323,8 @@ function Products({ requestId, brandId, store, note, products, chosen, onAdd, on
           </div>
           <div className={s.col}>
             <div className={s.spread}><h3>{p.name}</h3><button type="button" className={s.link} onClick={() => onRemove(p.id)}>Remove</button></div>
-            {store && inStore(p, store)?.price && p.price
-              ? <p><b>Current price</b> <span style={{ fontSize: 20, fontWeight: 700 }}>{money(p.price)}</span> <span className={`${s.mu} ${s.sm}`}>From the store today</span></p>
+            {storePrice
+              ? <p><b>Current price</b> <span style={{ fontSize: 20, fontWeight: 700 }}>{money(storePrice)}</span> <span className={`${s.mu} ${s.sm}`}>From the store today</span></p>
               : <label className={s.field} style={{ maxWidth: 220 }}><span>Current price</span><input value={p.price ?? ''} maxLength={40} placeholder="$32" onChange={e => { const price = e.target.value; onChange(p.id, x => ({ ...x, price })) }} /></label>}
             <p className={`${s.mu} ${s.sm}`}>Selling points: what it has, and why the buyer cares. Points from the store can be wrong, so check them.</p>
             {(p.points.length ? p.points : [{ feature: '', benefit: '' }]).map((pt, i) => {
@@ -334,7 +338,8 @@ function Products({ requestId, brandId, store, note, products, chosen, onAdd, on
             <div><button type="button" className={s.link} onClick={() => onChange(p.id, x => ({ ...x, points: [...(x.points.length ? x.points : [{ feature: '', benefit: '' }]), { feature: '', benefit: '' }].slice(0, 12) }))}>+ Another selling point</button></div>
           </div>
         </article>
-      ))}
+        )
+      })}
     </div>
   )
 }
