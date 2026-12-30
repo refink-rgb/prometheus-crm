@@ -74,6 +74,15 @@ const EvergreenIcon = (
   </svg>
 )
 
+// A sheet with a plus: asking for something new.
+const RequestsIcon = (
+  <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="3" width="16" height="18" rx="2" />
+    <line x1="12" y1="9" x2="12" y2="15" />
+    <line x1="9" y1="12" x2="15" y2="12" />
+  </svg>
+)
+
 // Two stacked layers: the new version sitting on the old one.
 const V2Icon = (
   <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -246,6 +255,12 @@ export default function Sidebar({ email, capacity = null, showCodes = false, sho
       label: 'Pipeline',
       matches: (p) => p.startsWith('/pipeline'),
       icon: PipelineIcon,
+    },
+    {
+      href: '/requests',
+      label: 'Requests',
+      matches: (p) => p.startsWith('/requests'),
+      icon: RequestsIcon,
     },
     {
       href: '/evergreen-ads',

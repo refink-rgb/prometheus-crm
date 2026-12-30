@@ -195,3 +195,12 @@ when touching the frame markup; do not switch those wrappers back to `hidden`.
 - Git remote: `https://github.com/refink-rgb/prometheus-crm.git`,
   default branch `main`
 - Git user on prior sessions: `giovane-cyber`
+
+## Requests section (phase 1, 2026-12-30)
+
+- `/requests`: a strategist sends a request, approves the brief, reviews the ads and downloads them. Rules live in `src/lib/requests/model.ts`, writes in `src/lib/requests/actions.ts`.
+- Needs `supabase/migrations/20261230_creative_requests.sql`. Until it runs, `/requests` says so and the rest of the CRM is unchanged.
+- `profiles.is_strategist` opens Requests only. `can_edit` opens the whole CRM and lets someone write briefs and add ads. Someone with both gets both. The limit is in the app, not in RLS, like the rest of the CRM.
+- Status: draft, brief, brief_review, making, ads_review, done. Each step is a guarded update (`.eq('status', from)`), so a second click or an old tab can't move a request twice.
+- Ad file names are `Brand_Product_01A`, and 9:16 adds `_vertical`. Uploads are matched by the number in the name, and the size is read from the picture.
+- Not built yet: sending finished files to Google Drive, competitor and past-winner ads in the form, automatic briefs and ads.

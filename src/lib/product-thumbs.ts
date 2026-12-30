@@ -23,7 +23,7 @@ const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; PrometheusCRM/1.0; +interna
 const TIMEOUT_MS = 12_000
 
 /** Only public http(s). This fetches a URL a person typed, from the server. */
-function safeToFetch(raw: string): URL | null {
+export function safeToFetch(raw: string): URL | null {
   let u: URL
   try { u = new URL(raw) } catch { return null }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
