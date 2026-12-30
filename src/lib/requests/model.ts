@@ -235,3 +235,11 @@ export const roundReady = (r: Round, sizes: Size[]) => sizes.every(s => r.files.
 export function reviewMissing(items: { label: string; review: Review; commented: boolean }[]): string[] {
   return items.flatMap(i => (!i.review ? [`Mark ${i.label}`] : i.review === 'fix' && !i.commented ? [`Say what to change in ${i.label}`] : []))
 }
+
+/** The photos to hold an ad against in the QA report. The one the concept was built from comes first,
+ *  then the rest of that product. A photo uploaded in the brief belongs to no product, so with several
+ *  products it stands alone: another product's photos beside the ad would mislead. */
+export function productPhotos(photo: string | null | undefined, products: Product[]): { name: string; urls: string[] } {
+  const p = products.find(x => photo && x.photos.includes(photo)) ?? (products.length === 1 ? products[0] : undefined)
+  return { name: p?.name ?? '', urls: [...new Set([photo, ...(p?.photos ?? [])].filter((u): u is string => !!u))].slice(0, 8) }
+}

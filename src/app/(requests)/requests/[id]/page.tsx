@@ -79,7 +79,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       {open === 'request' && <SentRequest request={request} answers={answers} snapshot={snapshot} />}
       {open === 'brief' && <Brief key={status} requestId={id} status={status} concepts={concepts} comments={comments} questions={questions} rules={rules} canEdit={me.isMaker} canReview={reviewer}
         photos={(snapshot?.products ?? []).flatMap(p => p.photos.map((url, i) => ({ url, name: `${p.name}, photo ${i + 1}` })))} />}
-      {/^r\d+$/.test(open) && <Ads key={`${open}${status}`} requestId={id} round={Number(open.slice(1))} live={Number(open.slice(1)) === current} status={status} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} ads={ads} concepts={concepts} comments={comments} canEdit={me.isMaker} canReview={reviewer} />}
+      {/^r\d+$/.test(open) && <Ads key={`${open}${status}`} requestId={id} round={Number(open.slice(1))} live={Number(open.slice(1)) === current} status={status} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} ads={ads} concepts={concepts} products={snapshot?.products ?? []} comments={comments} canEdit={me.isMaker} canReview={reviewer} />}
       {open === 'final' && <FinalAds ads={ads} concepts={concepts} sizes={request.sizes} prefix={request.file_prefix ?? 'Ads'} />}
     </div>
   )

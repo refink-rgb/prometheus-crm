@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  adFileName, adFromFileName, checksDone, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, readAnswers, readChecks,
+  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, readAnswers, readChecks,
   requestMissing, reviewMissing, roundReady, sizeOf, type Answers, type Product,
 } from './model'
 import { brandReadiness, gapsToDecide } from './readiness'
@@ -90,4 +90,13 @@ test('a logo-only DNA row does not make a brand ready', () => {
   assert.deepEqual(r.missing.map(i => i.key), ['dna', 'fonts', 'rules'])
   assert.deepEqual(gapsToDecide(r).map(g => g.key), ['dna', 'fonts'])
   assert.ok(brandReadiness({ docKinds: ['guidelines', 'logo', 'product_images'], linkKinds: [], guidelineText: null, dna: { positioning: 'x' }, activeRules: 0 }).ready, 'fonts and rules are nice to have')
+})
+
+test('an ad is compared with photos of its own product, the one it was built from first', () => {
+  const product = (name: string, photos: string[]) => ({ id: name, name, url: null, price: null, photos, points: [] })
+  const mug = product('Mug', ['m1', 'm2', 'm3']), bowl = product('Bowl', ['b1'])
+  assert.deepEqual(productPhotos('m2', [bowl, mug]), { name: 'Mug', urls: ['m2', 'm1', 'm3'] })
+  assert.deepEqual(productPhotos('new', [mug]), { name: 'Mug', urls: ['new', 'm1', 'm2', 'm3'] })
+  assert.deepEqual(productPhotos('new', [bowl, mug]), { name: '', urls: ['new'] })
+  assert.deepEqual(productPhotos(null, [bowl, mug]), { name: '', urls: [] })
 })

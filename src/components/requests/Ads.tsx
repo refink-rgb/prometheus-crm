@@ -6,14 +6,14 @@ import { useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
 import { attachAdFile, reviewAd, saveChecks, sendAds, sendAdsReview } from '@/lib/requests/actions'
 import { imageSize, uploadImage } from '@/lib/requests/upload'
-import { adCode, adFileName, adFromFileName, checksDone, roundLabel, roundOf, roundReady, sizeOf, SIZES, type Ad, type AdFile, type Check, type Comment, type Concept, type Round, type Size } from '@/lib/requests/model'
+import { adCode, adFileName, adFromFileName, checksDone, productPhotos, roundLabel, roundOf, roundReady, sizeOf, SIZES, type Ad, type AdFile, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
 import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Zoom from './Zoom'
 import s from './requests.module.css'
 
-interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; comments: Comment[]; canEdit: boolean; canReview: boolean }
+interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; products: Product[]; comments: Comment[]; canEdit: boolean; canReview: boolean }
 
-export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, comments, canEdit, canReview }: Props) {
+export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, products, comments, canEdit, canReview }: Props) {
   const drafts = useDrafts(requestId)
   const list = ads.map(ad => ({ ad, r: roundOf(ad, round) })).filter((x): x is { ad: Ad; r: Round } => !!x.r)
   const making = live && status === 'making' && canEdit
@@ -39,6 +39,7 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
                 <div className={s.col}><h4>{round === 2 ? 'Before' : roundLabel(round - 1)}</h4><Pics files={before.files} sizes={sizes} code={code} /></div>
                 <div className={s.col}><h4>{roundLabel(round)}</h4><Pics files={r.files} sizes={sizes} code={code} /></div>
               </div> : <Pics files={r.files} sizes={sizes} code={code} />}
+              <ProductPhotos {...productPhotos(c?.photo_url, products)} />
             </div>
             <div className={s.col16}>
               {making ? <CheckEditor requestId={requestId} r={r} code={code} saving={saving} />
@@ -66,6 +67,15 @@ export function Pics({ files, sizes, code }: { files: AdFile[]; sizes: Size[]; c
     const f = files.find(x => x.size === z.id)
     return <figure key={z.id} style={{ flex: `${z.ratio} 1 0`, maxWidth: z.ratio * 480 }}><figcaption>{z.id}</figcaption>{f ? <Zoom src={f.url} alt={`Ad ${code} in ${z.id}`} /> : <div className={s.empty} style={{ aspectRatio: z.ratio }}>Not uploaded</div>}</figure>
   })}</div>
+}
+
+function ProductPhotos({ name, urls }: { name: string; urls: string[] }) {
+  if (!urls.length) return <p className={`${s.mu} ${s.sm}`}>There are no product photos to compare this ad with.</p>
+  return <div className={s.col}>
+    <h4>Product photos{name && <span className={s.mu}>: {name}</span>}</h4>
+    <p className={`${s.mu} ${s.sm}`}>Check that the product in the ad matches these.</p>
+    <div className={s.compare}>{urls.map((u, i) => <Zoom key={u} src={u} alt={`${name || 'Product'}, photo ${i + 1}`} />)}</div>
+  </div>
 }
 
 function BulkUpload({ requestId, sizes, prefix, list }: { requestId: string; sizes: Size[]; prefix: string; list: { ad: Ad; r: Round }[] }) {
