@@ -5,6 +5,8 @@ import {
   adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, totalAds, EMPTY_ANSWERS, filePrefix, inStore, money, readAnswers, readChecks,
   requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
 } from './model'
+import type { AdRecord } from '@/lib/creative/library'
+import { readSuggestions, shortlist, takeTurns } from './suggest'
 import { brandReadiness, mustHave } from './readiness'
 
 test('concepts, versions and the total follow each other', () => {
@@ -134,4 +136,28 @@ test('every ad passes both checks, and one the client sends back does so again',
   assert.deepEqual(names(toReview(later, 'strategist', 2, '2027-01-02T00:00:00Z')), ['b2'])
   assert.equal(approvedRound(later[1])?.round, 2)
   assert.equal(approvedRound(ad('b', later[1].rounds[0], r(2))), null, 'the client sent it back')
+})
+
+const ad = (id: string, brand: string, description: string, industry = 'other'): AdRecord => ({ id, brand, description, industry, public_url: `https://x.test/${id}.jpg` })
+const ask = { brand: 'Harbor', audience: 'People who drink coffee slowly', angle: 'A gift that lasts', tone: '', theme: '', offer: '', products: ['Keepsake mug: ceramic'] }
+
+test('library ads close to the request come first, with a few per brand at most', () => {
+  const ads = [ad('1', 'Far', 'A truck on a road'), ...['2', '3', '4', '5', '6'].map(i => ad(i, 'Clay', `A ceramic mug, number ${i}`)), ad('7', 'Bean', 'Coffee as a gift')]
+  const ids = shortlist(ads, ask, 10).map(a => a.id)
+  assert.equal(ids.filter(i => '23456'.includes(i)).length, 3)
+  assert.ok(ids.includes('7') && !ids.includes('1'))
+  assert.equal(shortlist(ads, ask, 2).length, 2)
+})
+
+test('suggestions keep only ads we offered, once each, with a reason', () => {
+  const ads = [ad('a', 'A', ''), ad('b', 'B', '')]
+  const answer = [{ ad: 2, why: ' Shows  a gift ' }, { ad: 2, why: 'again' }, { ad: 9, why: 'no such ad' }, { ad: 1, why: '' }, null, 'x']
+  assert.deepEqual(readSuggestions(JSON.stringify(answer), ads, 20).map(x => [x.ad.id, x.why]), [['b', 'Shows a gift']])
+  assert.throws(() => readSuggestions('{}', ads, 20))
+})
+
+test('Pick for me goes round the sources and starts with the brand', () => {
+  assert.deepEqual(takeTurns([['o1', 'o2', 'o3', 'o4'], ['c1'], ['l1', 'l2']], 6), ['o1', 'c1', 'l1', 'o2', 'l2', 'o3'])
+  assert.deepEqual(takeTurns([[], [], ['l1']], 3), ['l1'])
+  assert.deepEqual(takeTurns([['o1']], 0), [])
 })

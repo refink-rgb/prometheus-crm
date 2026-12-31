@@ -79,9 +79,19 @@
 
 /* inspiration */
 .tray { position: sticky; top: 0; z-index: 3; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+/* the button never squeezes the text beside it */
+.trayTop { display: flex; gap: 12px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.trayTop > :first-child { flex: 1 1 300px; }
+.trayTop > button { flex: none; }
+/* clear of the tray that stays on top */
+.under { scroll-margin-top: 170px; }
 .slots { display: flex; gap: 8px; overflow-x: auto; list-style: none; margin: 0; padding: 0; }
 .slots li { flex: none; width: 48px; height: 60px; border: 1px dashed var(--border-strong); border-radius: 7px; display: grid; place-items: center; color: var(--text-secondary); overflow: hidden; }
 .slots .slotOn { border: 2px solid var(--accent); }
+.slots button { position: relative; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.slots button span { position: absolute; top: 1px; right: 1px; width: 17px; height: 17px; border-radius: 50%; background: rgba(0,0,0,.75); color: #fff; font-size: 13px; line-height: 16px; text-align: center; }
+.slots button:hover img { opacity: .55; }
+.slots button:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .slots img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .door { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 16px; cursor: pointer; }

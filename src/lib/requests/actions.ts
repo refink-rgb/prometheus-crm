@@ -15,11 +15,13 @@ import { canReview, canReviewAds, requestPeople, requestUser, type RequestUser }
 import { readMetaPicture, readOwnAds, type OwnAds } from './own-ads'
 import { isMissingTable, loadBrandReadiness, loadBrandSetup, loadRequest, publicUrl, REQUEST_BUCKET, toProduct, type RequestDetail } from './server'
 import { mustHave } from './readiness'
+import { canSuggest, competitorAds, readJob, suggest } from './suggest-server'
+import { takeTurns } from './suggest'
 import { readStore, type StoreProduct } from './store'
 import {
-  approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, inStore, LAYOUTS, OPTION_WORDS, readAnswers, readChecks,
-  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, started, toReview, words,
-  type Answers, type BrandOption, type Competitor, type OptionKind, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
+  approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, inStore, LAYOUTS, libraryPick, MAX_PICKS, OPTION_WORDS, readAnswers, readChecks,
+  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, started, SUGGESTED, toReview, words,
+  type Answers, type BrandOption, type Competitor, type OptionKind, type Concept, type Layout, type Pick, type Point, type Product, type Snapshot, type Status,
 } from './model'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -536,21 +538,84 @@ export async function loadOwnAds(brandId: string): Promise<Result<OwnAds>> {
   }
 }
 
+/** The draft's brand, for finding ads. */
+async function draftBrand(db: Db, requestId: string) {
+  if (!isUuid(requestId)) return null
+  const { data } = await db.from('creative_requests').select('brand:brands(id, name, meta_ad_account_id)').eq('id', requestId).eq('status', 'draft').maybeSingle()
+  return (data?.brand ?? null) as unknown as { id: string; name: string; meta_ad_account_id: string | null } | null
+}
+
+async function copyMetaAd(db: Db, requestId: string, account: string, adId: string): Promise<Result<{ url: string }>> {
+  const picture = await readMetaPicture(account, adId).catch(() => null)
+  const ext = picture && IMAGE_EXT[picture.type]
+  if (!picture || !ext) return no('That ad’s picture didn’t load. Try another one.')
+  const slot = await db.storage.from(REQUEST_BUCKET).createSignedUploadUrl(`requests/${requestId}/${crypto.randomUUID()}.${ext}`)
+  if (slot.error || !slot.data) return failed(slot.error, 'Could not save that picture.')
+  const { error } = await db.storage.from(REQUEST_BUCKET).uploadToSignedUrl(slot.data.path, slot.data.token, picture.bytes, { contentType: picture.type, cacheControl: '31536000' })
+  return error ? failed(error, 'Could not save that picture.') : { ok: true, url: publicUrl(slot.data.path) }
+}
+
 /** A lasting copy of an ad's picture from Meta, for the request to keep. */
 export async function keepOwnAd(requestId: string, adId: string): Promise<Result<{ url: string }>> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
-  if (!isUuid(requestId) || !/^\d{5,30}$/.test(adId)) return MOVED
-  const { data: row } = await s.db.from('creative_requests').select('id, brands(meta_ad_account_id)').eq('id', requestId).eq('status', 'draft').maybeSingle()
-  const account = (row?.brands as unknown as { meta_ad_account_id: string | null } | null)?.meta_ad_account_id
-  if (!account) return MOVED
-  const picture = await readMetaPicture(account, adId).catch(() => null)
-  const ext = picture && IMAGE_EXT[picture.type]
-  if (!picture || !ext) return no('That ad’s picture didn’t load. Try another one.')
-  const slot = await s.db.storage.from(REQUEST_BUCKET).createSignedUploadUrl(`requests/${requestId}/${crypto.randomUUID()}.${ext}`)
-  if (slot.error || !slot.data) return failed(slot.error, 'Could not save that picture.')
-  const { error } = await s.db.storage.from(REQUEST_BUCKET).uploadToSignedUrl(slot.data.path, slot.data.token, picture.bytes, { contentType: picture.type, cacheControl: '31536000' })
-  return error ? failed(error, 'Could not save that picture.') : { ok: true, url: publicUrl(slot.data.path) }
+  const account = /^\d{5,30}$/.test(adId) && (await draftBrand(s.db, requestId))?.meta_ad_account_id
+  return account ? copyMetaAd(s.db, requestId, account, adId) : MOVED
+}
+
+const idsFrom = (v: unknown) => new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string').slice(0, 5000))
+const NEEDS_MORE = 'Choose a product, an audience or an angle first. Then we can suggest ads that fit.'
+const said = (what: string) => (e: unknown) => { console.error(`[requests] ${what}:`, e instanceof Error ? e.message : e); return null }
+
+/** Library ads that fit this request, each with a line on why. `seen` are ads already shown or picked. */
+export async function suggestAds(requestId: string, raw: Answers, seen: string[]): Promise<Result<{ picks: Pick[] }>> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  const brand = await draftBrand(s.db, requestId)
+  if (!brand) return MOVED
+  const job = await readJob(s.db, requestId, brand, readAnswers(raw)).catch(said('suggestions'))
+  if (job && !canSuggest(job.ask)) return no(NEEDS_MORE)
+  const found = job && await suggest(job, idsFrom(seen), SUGGESTED).catch(said('suggestions'))
+  return found ? { ok: true, picks: found.map(x => libraryPick(x.ad, 'library', x.why)) } : no('The suggestions didn’t load. Try again, or search the library below.')
+}
+
+/** Fills the empty places: one from the brand's own ads, one from competitors, one from the library, and round again. */
+export async function pickForMe(requestId: string, raw: Answers, count: number, skipped: string[]): Promise<Result<{ picks: Pick[]; note: string }>> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  const brand = await draftBrand(s.db, requestId)
+  if (!brand) return MOVED
+  const answers = readAnswers(raw)
+  const n = Math.min(Math.max(Math.trunc(Number(count)) || 0, 0), MAX_PICKS - answers.picks.length)
+  const skip = new Set([...idsFrom(skipped), ...answers.picks.map(p => p.id)])
+  const job = await readJob(s.db, requestId, brand, answers).catch(said('pick for me'))
+  if (!job) return no('We couldn’t pick ads right now. Try again in a moment.')
+  const [own, theirs, found] = await Promise.all([
+    readOwnAds(s.db, brand.id).catch(said('own ads')),
+    competitorAds(job, skip).catch(said('competitor ads')),
+    canSuggest(job.ask) ? suggest(job, skip, Math.min(n, 40)).catch(said('suggestions')) : null,
+  ])
+  const lists: Pick[][] = [
+    (own?.ads ?? []).filter(x => !skip.has(x.id) && !job.used.has(x.id)).map(x => ({ id: x.id, image: x.image, label: x.label, keep: '', why: own?.by === 'spend' ? x.detail : 'Approved by the client', from: 'own' })),
+    takeTurns(theirs ?? [], n).map(ad => libraryPick(ad, 'competitor', 'From one of the competitors')),
+    (found ?? []).map(x => libraryPick(x.ad, 'library', x.why)),
+  ]
+  // Meta's picture links expire, so those ads are copied first. One that can't be copied gives its place to the next.
+  const copied = new Map<string, string>(), broken = new Set<string>()
+  let picks: Pick[] = []
+  for (let i = 0; i < 4; i++) {
+    picks = takeTurns(lists.map(l => l.filter(p => !broken.has(p.id))), n)
+    const todo = picks.filter(p => p.id.startsWith('meta-') && !copied.has(p.id))
+    if (!todo.length) break
+    await Promise.all(todo.map(async p => {
+      const r = await copyMetaAd(s.db, requestId, brand.meta_ad_account_id ?? '', p.id.slice(5))
+      if (r.ok) copied.set(p.id, r.url); else broken.add(p.id)
+    }))
+  }
+  picks = picks.flatMap(p => (p.id.startsWith('meta-') ? (copied.has(p.id) ? [{ ...p, image: copied.get(p.id)! }] : []) : [p]))
+  const note = !canSuggest(job.ask) ? NEEDS_MORE : !found ? 'The library suggestions didn’t load, so none of these are from the library. Try again in a moment for more.' : ''
+  if (!picks.length) return no(note || 'We found no ads to pick. Search the library, or describe your own idea.')
+  return { ok: true, picks, note: picks.length < n || !found ? note : '' }
 }
 
 const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }

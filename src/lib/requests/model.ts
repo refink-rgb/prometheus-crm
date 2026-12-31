@@ -54,7 +54,16 @@ export const inSentence = (label: string) => label.charAt(0).toLowerCase() + lab
 /** Where a picked ad came from: the brand itself, a competitor, or the shared library. */
 export const SOURCES = ['own', 'competitor', 'library'] as const
 export type Source = (typeof SOURCES)[number]
-export interface Pick { id: string; image: string; label: string; keep: string; from: Source }
+/** `keep` is what the strategist likes about it, `why` is our reason for suggesting it. */
+export interface Pick { id: string; image: string; label: string; keep: string; why?: string; from: Source }
+/** How many library ads we suggest at a time. */
+export const SUGGESTED = 20
+export const MAX_PICKS = 60
+/** An ad the brand used as a starting point this recently isn't suggested again. */
+export const RECENT_DAYS = 90
+const pretty = (v: string) => { const t = v.replace(/[_-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1) }
+export const libraryPick = (ad: { id: string; public_url?: string; brand?: string; ad_archetype?: string }, from: Source, why = ''): Pick =>
+  ({ id: ad.id, image: ad.public_url ?? '', label: [pretty(ad.brand || 'Unknown brand'), ad.ad_archetype && pretty(ad.ad_archetype)].filter(Boolean).join(', '), keep: '', why, from })
 export interface Competitor { id: string; name: string }
 export interface Idea { desc: string; link: string; image: string }
 export const PAGE_TYPES = [
@@ -121,8 +130,8 @@ export function readAnswers(raw: unknown): Answers {
     offer: text(a.offer),
     showPrice: a.showPrice === 'yes' || a.showPrice === 'no' ? a.showPrice : '',
     theme: text(a.theme, 400),
-    picks: arr(a.picks).map(rec).filter(p => p.id && safeUrl(p.image)).slice(0, 60)
-      .map(p => ({ id: text(p.id, 200), image: safeUrl(p.image), label: text(p.label, 200), keep: text(p.keep, 1000), from: SOURCES.find(f => f === p.from) ?? 'library' })),
+    picks: arr(a.picks).map(rec).filter(p => p.id && safeUrl(p.image)).slice(0, MAX_PICKS)
+      .map(p => ({ id: text(p.id, 200), image: safeUrl(p.image), label: text(p.label, 200), keep: text(p.keep, 1000), why: text(p.why, 300), from: SOURCES.find(f => f === p.from) ?? 'library' })),
     ideas: arr(a.ideas).map(rec).slice(0, 30).map(i => ({ desc: text(i.desc, 2000), link: text(i.link, 2000), image: safeUrl(i.image) })),
     note: text(a.note),
     confirmed: a.confirmed === true,
