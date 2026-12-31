@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { addComment } from '@/lib/requests/actions'
-import type { Comment, Review } from '@/lib/requests/model'
+import { numberPins, type Comment, type Review } from '@/lib/requests/model'
 import s from './requests.module.css'
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -36,7 +36,7 @@ export type Drafts = ReturnType<typeof useDrafts>
 export const when = (iso: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(iso)) + ' ET'
 
 export function CommentList({ comments }: { comments: Comment[] }) {
-  return <>{comments.map(c => <div key={c.id} className={s.cm}><b>{c.author_name}</b> <span className={`${s.mu} ${s.sm}`}>{when(c.created_at)}</span><p className={s.pre}>{c.body}</p></div>)}</>
+  return <>{numberPins(comments).map(c => <div key={c.id} className={s.cm}>{c.n && <span className={s.num}>{c.n}</span>}<b>{c.author_name}</b> <span className={`${s.mu} ${s.sm}`}>{when(c.created_at)}</span><p className={s.pre}>{c.body}</p></div>)}</>
 }
 
 export function Comments({ id, about, comments, drafts, label = 'Comments', hint = 'Say what to change' }: { id: string; about: About; comments: Comment[]; drafts: Drafts; label?: string; hint?: string }) {

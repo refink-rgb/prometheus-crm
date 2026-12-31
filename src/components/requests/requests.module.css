@@ -163,7 +163,24 @@
 .cm { border-top: 1px solid var(--border); padding: 9px 0; }
 .end { position: sticky; bottom: 0; background: var(--background); border-top: 1px solid var(--border); padding: 14px 0; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .pinned { position: relative; }
-.pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 3px solid #fff; background: var(--danger); box-shadow: 0 0 0 2px rgba(0,0,0,.45); pointer-events: none; }
+/* the number on the picture and the same number beside the words */
+.pin, .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #111; color: #fff; font-size: 13px; font-weight: 700; line-height: 1; box-sizing: border-box; }
+.pin { position: absolute; margin: -13px 0 0 -13px; box-shadow: 0 0 0 2px rgba(0,0,0,.45); pointer-events: none; }
+.num { margin-right: 8px; border-width: 1px; width: 24px; height: 24px; }
+
+/* the client's review: a list, each ad with its comments on the right */
+.page:has(.review) { max-width: 1400px; }
+.review { display: grid; grid-template-columns: minmax(0, 1fr) 360px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.review > :first-child { padding: 20px; min-width: 0; }
+.review figcaption { display: flex; justify-content: space-between; gap: 8px; }
+.review .pics { justify-content: center; }
+.side { border-left: 1px solid var(--border); padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.sideEnd { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border); display: flex; gap: 10px; }
+.sideEnd button { flex: 1; justify-content: center; }
+.noteBox { display: flex; flex-direction: column; gap: 6px; }
+.review[data-state=fix] { border-color: var(--danger); }
+.review[data-state=ok] { border-color: var(--success); }
+@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .side { border-left: 0; border-top: 1px solid var(--border); } }
 
 /* the client's rules stay in view beside the ads; on a narrow screen they come first */
 .withRules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }

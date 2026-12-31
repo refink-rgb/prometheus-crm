@@ -6,7 +6,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
 import { attachAdFile, reviewAd, saveChecks, sendAds, sendAdsReview, type AdStage } from '@/lib/requests/actions'
 import { imageSize, uploadImage } from '@/lib/requests/upload'
-import { adCode, adFileName, adFromFileName, checksDone, headline, productPhotos, roundBefore, roundLabel, roundOf, roundReady, sizeOf, toReview, type Ad, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
+import { adCode, adFileName, adFromFileName, checksDone, headline, numberPins, productPhotos, roundBefore, roundLabel, roundOf, roundReady, sizeOf, toReview, type Ad, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
 import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Pics from './Pics'
 import Zoom from './Zoom'
@@ -38,9 +38,9 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
               <div><h3>{code}. {(c && headline(c, ad.version)) || c?.name}</h3><p className={`${s.mu} ${s.sm}`}>Concept {ad.n}, {c?.name}</p></div>
               {asked.length > 0 && <div className={s.quote}><b>What was asked for</b><CommentList comments={asked} /></div>}
               {before ? <div className={s.cmp}>
-                <div className={s.col}><h4>Before</h4><Pics files={before.files} sizes={sizes} code={code} pin={asked.find(x => x.pin)?.pin} /></div>
-                <div className={s.col}><h4>{roundLabel(r.round)}</h4><Pics files={r.files} sizes={sizes} code={code} /></div>
-              </div> : <Pics files={r.files} sizes={sizes} code={code} />}
+                <div className={s.col}><h4>Before</h4><Pics files={before.files} sizes={sizes} code={code} pins={numberPins(asked)} /></div>
+                <div className={s.col}><h4>{roundLabel(r.round)}</h4><Pics files={r.files} sizes={sizes} code={code} pins={numberPins(mine)} /></div>
+              </div> : <Pics files={r.files} sizes={sizes} code={code} pins={numberPins(mine)} />}
               <ProductPhotos {...productPhotos(c?.photo_url, products)} />
             </div>
             <div className={s.col16}>

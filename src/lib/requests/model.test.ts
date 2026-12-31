@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, totalAds, EMPTY_ANSWERS, filePrefix, inStore, money, readAnswers, readChecks,
+  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, totalAds, EMPTY_ANSWERS, filePrefix, inStore, money, numberPins, readAnswers, readChecks,
   requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
 } from './model'
 import type { AdRecord } from '@/lib/creative/library'
@@ -160,4 +160,9 @@ test('Pick for me goes round the sources and starts with the brand', () => {
   assert.deepEqual(takeTurns([['o1', 'o2', 'o3', 'o4'], ['c1'], ['l1', 'l2']], 6), ['o1', 'c1', 'l1', 'o2', 'l2', 'o3'])
   assert.deepEqual(takeTurns([[], [], ['l1']], 3), ['l1'])
   assert.deepEqual(takeTurns([['o1']], 0), [])
+})
+
+test('only comments with a pin get a number, in order', () => {
+  const pin = { size: '4:5' as const, x: .5, y: .5 }
+  assert.deepEqual(numberPins([{ pin }, { pin: null }, { pin }]).map(x => x.n), [1, null, 2])
 })

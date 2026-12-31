@@ -24,7 +24,7 @@ export default async function ClientReviewPage({ params }: { params: Promise<{ i
   if (!detail || detail.request.status === 'draft' || (client && !client.brandIds.includes(detail.request.brand_id))) notFound()
   const view = clientView(detail), open = view.status === 'client_review'
   const rules = open ? (await loadRules(db, detail.request.brand_id)).rules : []
-  const asked = view.ads.flatMap(a => a.asked ?? [])
+  const asked = view.ads.flatMap(a => a.asked)
   return (
     <div className={s.page}>
       {client ? <div className={s.crumbs}><Link href="/client">Your ads</Link> / {view.title}</div>
@@ -33,9 +33,9 @@ export default async function ClientReviewPage({ params }: { params: Promise<{ i
       {open ? <>
         {(rules.length > 0 || asked.length > 0) && <div className={rules.length && asked.length ? s.two : s.col16}>
           {rules.length > 0 && <section className={s.box}><h3>Your rules we followed</h3><ul>{rules.map(r => <li key={r.id}>{r.rule}</li>)}</ul></section>}
-          {asked.length > 0 && <section className={s.box}><h3>What you asked for last time</h3><ul>{asked.map(a => <li key={adCode(a.code.n, a.code.version)}><b>Ad {adCode(a.code.n, a.code.version)}:</b> <span className={s.pre}>{a.body}</span></li>)}</ul></section>}
+          {asked.length > 0 && <section className={s.box}><h3>What you asked for last time</h3><ul>{asked.map((a, i) => <li key={i}><b>Ad {adCode(a.code.n, a.code.version)}:</b> <span className={s.pre}>{a.body}</span></li>)}</ul></section>}
         </div>}
-        <p>Look through the {view.ads.length} ad{view.ads.length === 1 ? '' : 's'}. Approve them all at once at the bottom, or write what to change under an ad. Click a picture to see it full screen.</p>
+        <p>Look through the {view.ads.length} ad{view.ads.length === 1 ? '' : 's'}. To ask for a change, write it beside the ad. Click a picture to drop a pin on the exact spot. If you’re happy with everything, approve them all at once at the bottom.</p>
       </> : <><ClientTrack step={clientStep(view.status)} />
         {view.status === 'done' ? <p className={`${s.box} ${s.boxGood}`} role="status"><b>Approved{view.approvedBy ? ` by ${view.approvedBy}` : ''}.</b> Thank you. We’ll take it from here.</p>
           : <p className={s.box} role="status">{view.round > 1 && view.status === 'making' ? <><b>We’re making changes.</b> The ads come back here for your review when they’re ready.</> : <><b>We’re working on these.</b> They show up here when they’re ready for your review.</>}</p>}</>}

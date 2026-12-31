@@ -268,6 +268,13 @@ export interface Concept {
 export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_name: string; created_at: string; from_client: boolean; pin: Pin | null }
 /** A spot on one size of an ad, from 0 to 1 across and down. */
 export interface Pin { size: Size; x: number; y: number }
+/** The most comments a client can leave on one ad in one round. */
+export const MAX_CLIENT_NOTES = 20
+/** Numbers the comments that have a pin, in order, so the number on the picture matches the one beside the words. */
+export function numberPins<T extends { pin: Pin | null }>(items: T[]): (T & { n: number | null })[] {
+  let n = 0
+  return items.map(x => ({ ...x, n: x.pin ? ++n : null }))
+}
 export interface Question { id: string; question: string; answer: string | null; answered_by: string | null }
 export interface AdFile { size: Size; path: string; url: string }
 export interface Round { id: string; round: number; checks: Check[]; lead: Review; review: Review; reviewed_at: string | null; client: 'fix' | null; files: AdFile[] }

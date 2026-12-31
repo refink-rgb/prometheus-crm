@@ -11,7 +11,7 @@ import { createNotifications } from '@/lib/notifications'
 import { createServiceClient } from '@/lib/supabase/service'
 import { clientView } from './client'
 import { clientUser } from './client-access'
-import { readPin, type Pin } from './model'
+import { MAX_CLIENT_NOTES, readPin, type Pin } from './model'
 import { loadRequest, type RequestDetail } from './server'
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -50,28 +50,35 @@ export async function approveAsClient(id: string, seen: string[]): Promise<Resul
   return { ok: true }
 }
 
-/** One note per ad, so sending twice can't add it twice. */
-const noteId = (roundId: string) => {
-  const h = createHash('sha256').update(`client:${roundId}`).digest('hex')
+/** The same note always gets the same id, so sending twice can't add it twice. */
+const noteId = (roundId: string, i: number) => {
+  const h = createHash('sha256').update(`client:${roundId}${i ? `:${i}` : ''}`).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-export async function askForChanges(id: string, seen: string[], notes: Record<string, { body: string; pin: Pin | null }>): Promise<Result> {
+export async function askForChanges(id: string, seen: string[], notes: Record<string, { body: string; pin: Pin | null }[]>): Promise<Result> {
   const a = await answering(id, seen)
   if (!a) return MOVED
   const { me, db, d, ids } = a
   const asked = ids.flatMap(roundId => {
-    const v = (notes && typeof notes === 'object' ? notes[roundId] : null) as { body?: unknown; pin?: unknown } | null | undefined
-    const body = typeof v?.body === 'string' ? v.body.trim().slice(0, 4000) : ''
-    return body ? [{ roundId, body, pin: readPin(v?.pin) }] : []
+    const list: unknown = notes && typeof notes === 'object' ? notes[roundId] : null
+    const said = (Array.isArray(list) ? list : []).slice(0, MAX_CLIENT_NOTES).flatMap((v: { body?: unknown; pin?: unknown } | null) => {
+      const body = typeof v?.body === 'string' ? v.body.trim().slice(0, 4000) : ''
+      return body ? [{ body, pin: readPin(v?.pin) }] : []
+    })
+    return said.length ? [{ roundId, said }] : []
   })
   if (!asked.length) return no('Write what to change under at least one ad.')
-  const round = d.request.current_round
+  const round = d.request.current_round, at = Date.now()
+  // An earlier try that failed halfway may have left comments they have since removed.
+  const keep = asked.flatMap(x => x.said.map((_, i) => noteId(x.roundId, i)))
+  const old = await db.from('creative_request_comments').delete().eq('from_client', true).in('round_id', ids).not('id', 'in', `(${keep.join()})`)
+  if (old.error) { console.error('[requests] client changes:', old.error.message); return LOST }
   // Everything before the status change can be repeated safely. The change itself happens once.
   const next = await db.from('creative_request_rounds').upsert(
     asked.map(x => ({ request_id: id, ad_id: d.ads.find(ad => ad.rounds.some(r => r.id === x.roundId))!.id, round: round + 1 })), { onConflict: 'ad_id,round', ignoreDuplicates: true })
   const said = next.error ? next : await db.from('creative_request_comments').upsert(
-    asked.map(x => ({ id: noteId(x.roundId), request_id: id, round_id: x.roundId, body: x.body, pin: x.pin, author_name: `${me.name} (client)`, from_client: true })))
+    asked.flatMap(x => x.said.map((c, i) => ({ id: noteId(x.roundId, i), request_id: id, round_id: x.roundId, body: c.body, pin: c.pin, author_name: `${me.name} (client)`, from_client: true, created_at: new Date(at + i).toISOString() }))))
   if (said.error) { console.error('[requests] client changes:', said.error.message); return LOST }
   const { data, error } = await db.from('creative_requests').update({ status: 'making', current_round: round + 1, updated_at: now() })
     .eq('id', id).eq('status', 'client_review').eq('current_round', round).select('id')

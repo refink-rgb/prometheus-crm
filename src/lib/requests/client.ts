@@ -8,7 +8,7 @@ import { approvedRound, roundBefore, STATUSES, type AdFile, type Pin, type Size,
 import type { RequestDetail, RequestRow } from './server'
 
 export interface ClientNote { code: { n: number; version: Version }; body: string; pin: Pin | null }
-export interface ClientAd { roundId: string; n: number; version: Version; files: AdFile[]; asked: ClientNote | null }
+export interface ClientAd { roundId: string; n: number; version: Version; files: AdFile[]; asked: ClientNote[] }
 export interface ClientView {
   brand: string; title: string; status: Status; sizes: Size[]; ads: ClientAd[]; approvedBy: string | null; round: number
 }
@@ -21,8 +21,8 @@ export function clientView({ request, ads, comments }: RequestDetail): ClientVie
       const r = approvedRound(ad)
       if (!r) return []
       const back = roundBefore({ ...ad, rounds: ad.rounds.filter(x => x.client === 'fix') }, r.round)
-      const note = back && comments.find(c => c.from_client && c.round_id === back.id)
-      return [{ roundId: r.id, n: ad.n, version: ad.version, files: r.files, asked: note ? { code: { n: ad.n, version: ad.version }, body: note.body, pin: note.pin } : null }]
+      const asked = back ? comments.filter(c => c.from_client && c.round_id === back.id) : []
+      return [{ roundId: r.id, n: ad.n, version: ad.version, files: r.files, asked: asked.map(c => ({ code: { n: ad.n, version: ad.version }, body: c.body, pin: c.pin })) }]
     }),
   }
 }
