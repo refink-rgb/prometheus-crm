@@ -1,10 +1,10 @@
-import type { Concept, Version } from '@/lib/requests/model'
+import { headline as words, type Concept, type Version } from '@/lib/requests/model'
 import s from './requests.module.css'
 
 /** A rough drawing of the ad with the real copy and product photo in place, so
  *  nobody reviews a blank box. It shows where things go, not the final design. */
 export default function Sketch({ c, version }: { c: Concept; version: Version }) {
-  const headline = version === 'A' ? c.headline_a : c.headline_b
+  const headline = words(c, version)
   return (
     <div className={`${s.sk} ${s[`sk_${c.layout}`]}`} role="img" aria-label={`Sketch of version ${version}: ${headline || 'no headline yet'}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}

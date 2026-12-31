@@ -4,11 +4,11 @@
 // out leaves here: never our checks, our comments, internal dates or anyone's
 // name. Callers must have checked that the request is one of the client's.
 
-import { approvedRound, roundBefore, STATUSES, type AdFile, type Pin, type Size, type Status } from './model'
+import { approvedRound, roundBefore, STATUSES, type AdFile, type Pin, type Size, type Status, type Version } from './model'
 import type { RequestDetail, RequestRow } from './server'
 
-export interface ClientNote { code: { n: number; version: 'A' | 'B' }; body: string; pin: Pin | null }
-export interface ClientAd { roundId: string; n: number; version: 'A' | 'B'; files: AdFile[]; asked: ClientNote | null }
+export interface ClientNote { code: { n: number; version: Version }; body: string; pin: Pin | null }
+export interface ClientAd { roundId: string; n: number; version: Version; files: AdFile[]; asked: ClientNote | null }
 export interface ClientView {
   brand: string; title: string; status: Status; sizes: Size[]; ads: ClientAd[]; approvedBy: string | null; round: number
 }

@@ -10,7 +10,7 @@ import { uploadImage } from '@/lib/requests/upload'
 import type { StoreProduct } from '@/lib/requests/store'
 import type { Readiness } from '@/lib/requests/readiness'
 import {
-  describeAds, inSentence, inStore, MAX_ADS, money, OPTION_WORDS, requestMissing, SIZES, STEPS, words,
+  conceptPlan, describeAds, inSentence, inStore, leadsTo, MAX_ADS, money, OPTION_WORDS, PAGE_TYPES, pageLabel, requestMissing, safeUrl, SIZES, STEPS, totalAds, VERSIONS, words,
   type Answers, type BrandOption, type Gap, type OptionKind, type Product,
 } from '@/lib/requests/model'
 import BrandChecklist from './BrandChecklist'
@@ -18,10 +18,15 @@ import Inspiration from './Inspiration'
 import Zoom from './Zoom'
 import s from './requests.module.css'
 
+/** A number box while someone types: empty, or a whole number from 1. */
+const whole = (v: string) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null)
+
+const homePage = (site: string) => (site.trim() ? safeUrl(/^https?:\/\//i.test(site.trim()) ? site : `https://${site.trim()}`) : '')
+
 type Set = (patch: Partial<Answers>) => void
 
 export default function RequestForm({ requestId, brand, initial, initialTitle, readiness, gaps, options: savedOptions, products: savedProducts, canOpenBrand, people }: {
-  requestId: string; brand: { id: string; name: string }; initial: Answers; initialTitle: string
+  requestId: string; brand: { id: string; name: string; website: string }; initial: Answers; initialTitle: string
   readiness: Readiness; gaps: Gap[]; options: BrandOption[]; products: Product[]; canOpenBrand: boolean; people: { id: string; name: string }[]
 }) {
   const router = useRouter()
@@ -34,6 +39,8 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
   const [state, setState] = useState<{ text: string; bad?: boolean }>({ text: 'Answers save as you go' })
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
+  const chosen = a.productIds.map(id => products.find(p => p.id === id)).filter((p): p is Product => !!p)
+  const concepts = a.ads && conceptPlan(a.ads, a.versions).length
   const top = useRef<HTMLHeadingElement>(null)
 
   // One save at a time, always of the newest answers. Two in flight could land out of order.
@@ -90,7 +97,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
       removeEventListener('beforeunload', warn)
       clearTimeout(timer.current)
       if (dirty.current) void saveDraft(requestId, newest.current.title, newest.current.a)
-      for (const [id, p] of products) void saveProduct(id, { photos: p.photos, points: p.points, price: p.price })
+      for (const [id, p] of products) void saveProduct(id, { photos: p.photos, points: p.points, price: p.price, url: p.url })
     }
   }, [requestId])
 
@@ -102,7 +109,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
     const p = pendingProducts.current.get(id)
     if (!p) return true
     pendingProducts.current.delete(id)
-    const r = await saveProduct(id, { photos: p.photos, points: p.points, price: p.price }).catch(() => ({ ok: false as const, error: 'Product not saved. Check your connection.' }))
+    const r = await saveProduct(id, { photos: p.photos, points: p.points, price: p.price, url: p.url }).catch(() => ({ ok: false as const, error: 'Product not saved. Check your connection.' }))
     if (!r.ok) { if (!pendingProducts.current.has(id)) pendingProducts.current.set(id, p); setState({ text: r.error, bad: true }); return false }
     if (!dirty.current && !running.current && !pendingProducts.current.size) setState({ text: 'All answers saved' })
     return true
@@ -167,16 +174,25 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
         onRemove={id => set({ productIds: a.productIds.filter(x => x !== id) })} onChange={changeProduct} />}
 
       {step === 3 && <div className={s.col16}>
-        <label className={s.field} style={{ maxWidth: 260 }}><span>How many ads?</span><input type="number" min={1} max={MAX_ADS} step={1} value={a.ads ?? ''} onChange={e => { const n = Number(e.target.value); set({ ads: Number.isInteger(n) && n >= 1 && n <= MAX_ADS ? n : null }) }} /></label>
-        <div className={s.optsRow}>{[10, 20, 40].map(n => <button key={n} type="button" className="btn-secondary" onClick={() => set({ ads: n })}>{n} ads</button>)}</div>
-        {a.ads && <p className={s.mu}>{describeAds(a.ads, a.sizes.length)}</p>}
+        <div className={s.trio}>
+          <label className={s.field}><span>Concepts</span><input type="number" min={1} max={Math.floor(MAX_ADS / a.versions)} step={1} value={concepts ?? ''} onChange={e => { const n = whole(e.target.value); set({ ads: n && totalAds(n, a.versions) }) }} /></label>
+          <label className={s.field}><span>Versions per concept</span><select value={a.versions} onChange={e => { const versions = Number(e.target.value); set({ versions, ads: concepts && totalAds(concepts, versions) }) }}>{VERSIONS.map((_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
+          <label className={s.field}><span>Total ads</span><input type="number" min={1} max={MAX_ADS} step={1} value={a.ads ?? ''} onChange={e => { const n = whole(e.target.value); set({ ads: n && Math.min(n, MAX_ADS) }) }}
+            onBlur={() => { if (concepts && a.ads !== totalAds(concepts, a.versions)) set({ ads: totalAds(concepts, a.versions) }) }} /></label>
+        </div>
+        {a.ads && <p className={s.mu}>{describeAds(a.ads, a.versions, a.sizes.length)}</p>}
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, marginBottom: 6 }}>Which sizes?</legend>
           <div className={s.optsRow}>{SIZES.map(z => <label key={z.id} className={s.opt}><input type="checkbox" checked={a.sizes.includes(z.id)} onChange={e => set({ sizes: SIZES.map(x => x.id).filter(x => (x === z.id ? e.target.checked : a.sizes.includes(x))) })} />{z.label}</label>)}</div>
         </fieldset>
         <div className={s.two}>
           <label className={s.field}><span>When do you need them?</span><input type="date" value={a.due} onChange={e => set({ due: e.target.value })} /></label>
-          <label className={s.field}><span>Which page do the ads lead to?</span><input type="url" value={a.landing} onChange={e => set({ landing: e.target.value })} placeholder="https://" /></label>
+          <label className={s.field}><span>Where do the ads lead?</span><select value={a.pageType} onChange={e => { const pageType = e.target.value as Answers['pageType']; set({ pageType, landing: pageType === 'home' ? homePage(brand.website) : '' }) }}>
+            <option value="">Choose a page</option>{PAGE_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
         </div>
+        {a.pageType === 'product' && (chosen.length
+          ? chosen.map(p => <label key={p.id} className={s.field}><span>Link for {p.name}</span><input type="url" value={p.url ?? ''} onChange={e => { const url = e.target.value; changeProduct(p.id, x => ({ ...x, url })) }} placeholder="https://" /></label>)
+          : <p className={s.mu}>Choose your products first, and their links appear here.</p>)}
+        {a.pageType && a.pageType !== 'product' && <label className={s.field}><span>Link to the {pageLabel(a.pageType).toLowerCase()}</span><input type="url" value={a.landing} onChange={e => set({ landing: e.target.value })} placeholder="https://" /></label>}
       </div>}
 
       {step === 4 && <div className={s.col16}>
@@ -194,8 +210,8 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
         <table className={s.words}><tbody>
           {([
             ['Brand', brand.name, 0], ['Talking to', audience?.name, 1], ['Tone', tone?.name, 1], ['Angle', angle?.name, 1],
-            ['Products', a.productIds.map(id => products.find(p => p.id === id)).filter(p => !!p).map(p => (p.price ? `${p.name}, now ${money(p.price)}` : p.name)).join('\n'), 2],
-            ['Ads', describeAds(a.ads, a.sizes.length), 3], ['Needed by', a.due, 3], ['Leads to', a.landing, 3],
+            ['Products', chosen.map(p => (p.price ? `${p.name}, now ${money(p.price)}` : p.name)).join('\n'), 2],
+            ['Ads', describeAds(a.ads, a.versions, a.sizes.length), 3], ['Needed by', a.due, 3], ['Leads to', [pageLabel(a.pageType), ...leadsTo(a, chosen)].filter(Boolean).join(', '), 3],
             ['Offer', a.offerMode === 'none' ? 'No offer' : a.offer, 4], ['Price in ads', a.showPrice === 'yes' ? 'Yes' : a.showPrice === 'no' ? 'No' : '', 4],
             ['Ideas', a.picks.length + a.ideas.length ? `${a.picks.length} from the library, ${a.ideas.length} of your own` : '', 5],
           ] as [string, string | undefined, number][]).map(([k, v, n]) => <tr key={k}><th scope="row">{k}</th><td className={v ? s.pre : s.bad}>{v || 'Not filled in'}</td><td style={{ width: 70 }}><button type="button" className={s.link} onClick={() => go(n)} aria-label={`Change ${k.toLowerCase()}`}>Change</button></td></tr>)}

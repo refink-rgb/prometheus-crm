@@ -1,11 +1,11 @@
 'use client'
 // The brief. The maker writes it, the strategist approves it concept by concept.
 
-import { useRef, useState, type RefObject } from 'react'
+import { Fragment, useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
 import { addQuestion, answerQuestion, removeQuestion, reviewConcept, saveConcept, sendBrief, sendBriefReview, type ConceptPatch } from '@/lib/requests/actions'
 import { uploadImage } from '@/lib/requests/upload'
-import { conceptMissing, LAYOUTS, type Comment, type Concept, type Question } from '@/lib/requests/model'
+import { conceptMissing, headline, headlineKey, LAYOUTS, type Comment, type Concept, type Question } from '@/lib/requests/model'
 import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Sketch from './Sketch'
 import Zoom from './Zoom'
@@ -62,7 +62,7 @@ export function Pictures({ c }: { c: Concept }) {
 }
 export function Words({ c }: { c: Concept }) {
   return <table className={s.words}><tbody>
-    {([['Headline, version A', c.headline_a], ...(c.versions.includes('B') ? [['Headline, version B', c.headline_b]] : []), ['Small text', c.small_text], ['Button', c.button]] as [string, string][]).filter(([, v]) => v)
+    {([...c.versions.map(v => [`Headline, version ${v}`, headline(c, v)]), ['Small text', c.small_text], ['Button', c.button]] as [string, string][]).filter(([, v]) => v)
       .map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}
   </tbody></table>
 }
@@ -118,7 +118,7 @@ function ConceptEditor({ requestId, c, photos, comments, saving }: { requestId: 
         </fieldset>
         {field('name', 'Name', 'One tall shoe, one big line')}
         {field('why', 'Why it should work', 'The shoe fills the ad, so quality is the first thing she sees', true)}
-        <div className={s.two}>{field('headline_a', 'Headline, version A')}{c.versions.includes('B') && field('headline_b', 'Headline, version B')}{field('small_text', 'Small text')}{field('button', 'Button')}</div>
+        <div className={s.two}>{c.versions.map(v => <Fragment key={v}>{field(headlineKey(v), `Headline, version ${v}`)}</Fragment>)}{field('small_text', 'Small text')}{field('button', 'Button')}</div>
         {field('reference_label', 'Where the reference is from')}
         <div className={s.two}>{field('take', 'What we take from the reference', '', true)}{field('change', 'What we change', '', true)}</div>
         {field('notes', 'Notes for the designer', '', true)}

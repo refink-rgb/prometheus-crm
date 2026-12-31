@@ -157,11 +157,11 @@ export async function addProduct(brandId: string, input: { name: string; url?: s
   return { ok: true, product: toProduct(data) }
 }
 
-export async function saveProduct(productId: string, input: { photos: string[]; points: Point[]; price: string | null }): Promise<Result> {
+export async function saveProduct(productId: string, input: { photos: string[]; points: Point[]; price: string | null; url: string | null }): Promise<Result> {
   const s = await begin()
   if (!s) return NOT_ALLOWED
   if (!isUuid(productId)) return no('That product no longer exists.')
-  const { data, error } = await s.db.from('brand_products').update({ photos: readPhotos(input?.photos), points: readPoints(input?.points), price: str(input?.price, 40) || null, updated_at: now() }).eq('id', productId).select('id')
+  const { data, error } = await s.db.from('brand_products').update({ photos: readPhotos(input?.photos), points: readPoints(input?.points), price: str(input?.price, 40) || null, url: safeUrl(input?.url) || null, updated_at: now() }).eq('id', productId).select('id')
   if (error) return failed(error, 'Product not saved.')
   return data?.length ? { ok: true } : no('That product no longer exists.')
 }
@@ -214,7 +214,7 @@ export async function sendRequest(id: string): Promise<Result> {
     ...answers.picks.map(p => ({ name: p.label, ref: p.image, keep: p.keep })),
     ...answers.ideas.map(i => ({ name: '', ref: i.image, keep: [i.desc.trim(), i.link.trim()].filter(Boolean).join('\n') })),
   ]
-  const plan = conceptPlan(answers.ads!)
+  const plan = conceptPlan(answers.ads!, answers.versions)
   const { error } = await s.db.from('creative_request_concepts').upsert(plan.map((c, i) => {
     const idea = ideas[i], product = products[i % products.length]
     return { request_id: id, n: c.n, versions: c.versions, reference_url: idea?.ref || null, reference_label: idea?.name ?? '', take: idea?.keep ?? '', photo_url: product.photos[0] ?? null }
@@ -277,7 +277,7 @@ export async function setLead(id: string, leadId: string | null): Promise<Result
 
 // ── the brief ────────────────────────────────────────────────────────────
 
-const CONCEPT_TEXT = { name: 200, why: 2000, reference_label: 200, take: 2000, change: 2000, notes: 2000, headline_a: 300, headline_b: 300, small_text: 500, button: 60 } as const
+const CONCEPT_TEXT = { name: 200, why: 2000, reference_label: 200, take: 2000, change: 2000, notes: 2000, headline_a: 300, headline_b: 300, headline_c: 300, headline_d: 300, headline_e: 300, small_text: 500, button: 60 } as const
 export type ConceptPatch = Partial<Record<keyof typeof CONCEPT_TEXT | 'reference_url' | 'photo_url' | 'layout', string>>
 
 export async function saveConcept(requestId: string, conceptId: string, patch: ConceptPatch): Promise<Result> {

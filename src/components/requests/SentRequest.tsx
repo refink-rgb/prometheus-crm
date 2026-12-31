@@ -1,4 +1,4 @@
-import { describeAds, money, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
+import { describeAds, leadsTo, money, pageLabel, safeUrl, type Answers, type Snapshot } from '@/lib/requests/model'
 import type { RequestRow } from '@/lib/requests/server'
 import Zoom from './Zoom'
 import s from './requests.module.css'
@@ -9,9 +9,9 @@ export default function SentRequest({ request, answers: a, snapshot }: { request
     ['Talking to', snapshot?.audience && <><b>{snapshot.audience.name}</b><br />{snapshot.audience.body}</>],
     ['Tone', snapshot?.tone && <><b>{snapshot.tone.name}</b><br />{snapshot.tone.body}</>],
     ['Angle', snapshot?.angle && <><b>{snapshot.angle.name}</b><br />{snapshot.angle.body}</>],
-    ['Ads', describeAds(request.ad_count, request.sizes.length)],
+    ['Ads', describeAds(request.ad_count, a.versions, request.sizes.length)],
     ['Sizes', request.sizes.join(', ')],
-    ['Leads to', safeUrl(a.landing) && <a className={s.link} href={safeUrl(a.landing)} target="_blank" rel="noreferrer">{a.landing}</a>],
+    ['Leads to', <>{pageLabel(a.pageType)}{leadsTo(a, snapshot?.products ?? []).map(u => <span key={u}><br /><a className={s.link} href={u} target="_blank" rel="noreferrer">{u}</a></span>)}</>],
     ['Offer', a.offerMode === 'offer' ? a.offer : 'No offer'],
     ['Price in ads', a.showPrice === 'yes' ? 'Yes' : 'No'],
     ['Theme', a.theme],

@@ -2,17 +2,23 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, EMPTY_ANSWERS, filePrefix, inStore, money, readAnswers, readChecks,
+  adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, totalAds, EMPTY_ANSWERS, filePrefix, inStore, money, readAnswers, readChecks,
   requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
 } from './model'
 import { brandReadiness, mustHave } from './readiness'
 
-test('20 ads are 10 concepts in A and B; an odd number ends on a single version', () => {
-  assert.equal(conceptPlan(20).length, 10)
-  assert.ok(conceptPlan(20).every(c => c.versions.length === 2))
-  assert.deepEqual(conceptPlan(3), [{ n: 1, versions: ['A', 'B'] }, { n: 2, versions: ['A'] }])
-  assert.equal(describeAds(20, 2), '20 ads: 10 concepts, each in two versions. 40 files in 2 sizes.')
-  assert.equal(describeAds(1, 1), '1 ad: 1 concept in one version. 1 file in 1 size.')
+test('concepts, versions and the total follow each other', () => {
+  assert.equal(conceptPlan(20, 2).length, 10)
+  assert.ok(conceptPlan(20, 2).every(c => c.versions.length === 2))
+  assert.deepEqual(conceptPlan(5, 3), [{ n: 1, versions: ['A', 'B', 'C'] }, { n: 2, versions: ['A', 'B'] }])
+  for (let v = 1; v <= 5; v++) for (let ads = 1; ads <= 100; ads++) assert.equal(conceptPlan(ads, v).reduce((n, c) => n + c.versions.length, 0), ads)
+  assert.equal(totalAds(4, 3), 12)
+  assert.equal(totalAds(40, 3), 99, 'never more than one request can hold')
+  assert.equal(describeAds(20, 2, 2), '20 ads: 10 concepts, each in 2 versions. 40 files in 2 sizes.')
+  assert.equal(describeAds(7, 3, 1), '7 ads: 2 concepts in 3 versions and 1 in 1 version. 7 files in 1 size.')
+  assert.equal(describeAds(1, 2, 1), '1 ad: 1 concept in 1 version. 1 file in 1 size.')
+  assert.equal(readAnswers({ ads: 9, versions: 3 }).versions, 3)
+  for (const bad of [undefined, null, 0, 6, 1.5, 'x']) assert.equal(readAnswers({ versions: bad }).versions, 2)
 })
 
 test('9:16 files end in _vertical and 4:5 files have no ending', () => {
@@ -23,7 +29,7 @@ test('9:16 files end in _vertical and 4:5 files have no ending', () => {
 })
 
 test('every name we hand out is read back to the same ad', () => {
-  for (const size of ['4:5', '9:16', '1:1', '16:9'] as const) for (const v of ['A', 'B'] as const) {
+  for (const size of ['4:5', '9:16', '1:1', '16:9'] as const) for (const v of ['A', 'B', 'C', 'D', 'E'] as const) {
     assert.deepEqual(adFromFileName(`${adFileName('Flav_V2A', 12, v, size)}.png`), { n: 12, version: v })
   }
   assert.deepEqual(adFromFileName('4b.jpg'), { n: 4, version: 'B' })
@@ -40,7 +46,7 @@ test('the size comes from the shape of the picture', () => {
 
 const product: Product = { id: 'p', name: 'Shoe', url: null, price: null, photos: ['https://x.test/a.jpg'], points: [{ feature: 'Leather', benefit: 'Lasts' }] }
 const ctx = { gaps: [], products: [product], options: [{ id: 'a', kind: 'audience' as const, name: 'A', body: '' }, { id: 't', kind: 'tone' as const, name: 'T', body: '' }, { id: 'g', kind: 'angle' as const, name: 'G', body: '' }] }
-const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', angleId: 'g', productIds: ['p'], ads: 20, due: '2027-01-05', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
+const full: Answers = { ...EMPTY_ANSWERS, audienceId: 'a', toneId: 't', angleId: 'g', productIds: ['p'], ads: 20, due: '2027-01-05', pageType: 'custom', landing: 'https://x.test', offerMode: 'none', showPrice: 'no', ideas: [{ desc: 'One shoe', link: '', image: '' }], confirmed: true }
 
 test('a finished form has nothing missing; each hole is named on its step', () => {
   assert.deepEqual(requestMissing(full, ctx), [])
@@ -52,6 +58,7 @@ test('a finished form has nothing missing; each hole is named on its step', () =
   assert.deepEqual(steps({ offerMode: 'offer' }), [4])
   assert.deepEqual(steps({ showPrice: 'yes' }), [2], 'a price in the ads needs the price')
   assert.deepEqual(steps({ landing: 'javascript:alert(1)' }), [3])
+  assert.deepEqual(steps({ pageType: '' }), [3])
   assert.deepEqual(steps({ ideas: [{ desc: ' ', link: '', image: '' }] }), [5, 5])
 })
 

@@ -30,6 +30,8 @@
 .field small { color: var(--text-secondary); font-weight: 400; font-size: var(--text-base); }
 .page textarea { min-height: 84px; resize: vertical; font-family: inherit; line-height: 1.5; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: end; max-width: 640px; }
+.trio input, .trio select { height: 44px; }
 @media (max-width: 720px) { .page { padding: 20px 16px 70px; } .two { grid-template-columns: 1fr; } }
 
 /* choices */

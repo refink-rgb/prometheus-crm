@@ -72,7 +72,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
     <div className={s.page}>
       {crumbs}
       <div className={s.spread}>
-        <div><h1>{request.title}</h1><p className={s.mu}>{describeAds(request.ad_count, request.sizes.length)}{request.due_date ? ` Needed by ${new Date(`${request.due_date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}.` : ''}</p></div>
+        <div><h1>{request.title}</h1><p className={s.mu}>{describeAds(request.ad_count, answers.versions, request.sizes.length)}{request.due_date ? ` Needed by ${new Date(`${request.due_date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}.` : ''}</p></div>
         <div className={s.rowx}><span className={s.mu}>Asked for by {people.names[request.strategist_id ?? ''] ?? 'someone who left'}. Ads made by</span><PersonPicker kind="maker" requestId={id} value={request.maker_id} people={people.makers} />
           <span className={s.mu}>Client lead</span><PersonPicker kind="lead" requestId={id} value={request.lead_id} people={people.all.filter(p => p.id === request.lead_id || (p.id !== request.maker_id && p.id !== request.strategist_id))} /></div>
       </div>

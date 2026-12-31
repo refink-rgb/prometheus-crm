@@ -6,7 +6,9 @@ export const REQUESTS_MIGRATION = '20261230_creative_requests.sql'
 export type Status = 'draft' | 'brief' | 'brief_review' | 'making' | 'lead_review' | 'ads_review' | 'client_review' | 'done'
 export type Review = 'ok' | 'fix' | null
 export type Size = '4:5' | '9:16' | '1:1' | '16:9'
-export type Version = 'A' | 'B'
+/** The versions one concept can have, in order. */
+export const VERSIONS = ['A', 'B', 'C', 'D', 'E'] as const
+export type Version = (typeof VERSIONS)[number]
 export type Layout = 'top' | 'bottom' | 'left' | 'right' | 'photo'
 
 /** What is happening, and who has to act next. */
@@ -51,14 +53,27 @@ export const inSentence = (label: string) => label.charAt(0).toLowerCase() + lab
 
 export interface Pick { id: string; image: string; label: string; keep: string }
 export interface Idea { desc: string; link: string; image: string }
+export const PAGE_TYPES = [
+  { id: 'product', label: 'Product page' }, { id: 'collection', label: 'Collection page' }, { id: 'home', label: 'Home page' },
+  { id: 'offer', label: 'Offer page' }, { id: 'landing', label: 'Landing page' }, { id: 'quiz', label: 'Quiz' },
+  { id: 'article', label: 'Article or blog post' }, { id: 'custom', label: 'Custom page' },
+] as const
+export type PageType = (typeof PAGE_TYPES)[number]['id']
+export const pageLabel = (t: PageType | '') => PAGE_TYPES.find(x => x.id === t)?.label ?? ''
+
 export interface Answers {
   audienceId: string
   toneId: string
   angleId: string
   productIds: string[]
+  /** The total. The number of concepts follows from it and the versions. */
   ads: number | null
+  /** Versions per concept. */
+  versions: number
   sizes: Size[]
   due: string
+  pageType: PageType | ''
+  /** The page the ads lead to. Product pages come from the products instead. */
   landing: string
   offerMode: '' | 'none' | 'offer'
   offer: string
@@ -70,8 +85,8 @@ export interface Answers {
   confirmed: boolean
 }
 export const EMPTY_ANSWERS: Answers = {
-  audienceId: '', toneId: '', angleId: '', productIds: [], ads: null, sizes: ['4:5', '9:16'], due: '',
-  landing: '', offerMode: '', offer: '', showPrice: '', theme: '', picks: [], ideas: [], note: '', confirmed: false,
+  audienceId: '', toneId: '', angleId: '', productIds: [], ads: null, versions: 2, sizes: ['4:5', '9:16'], due: '',
+  pageType: '', landing: '', offerMode: '', offer: '', showPrice: '', theme: '', picks: [], ideas: [], note: '', confirmed: false,
 }
 
 export interface Point { feature: string; benefit: string }
@@ -88,13 +103,15 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 /** JSONB and browser input both come through here: nothing is trusted to have the right shape. */
 export function readAnswers(raw: unknown): Answers {
   const a = rec(raw)
-  const ads = Number(a.ads)
+  const ads = Number(a.ads), versions = Number(a.versions)
   return {
     audienceId: text(a.audienceId, 40), toneId: text(a.toneId, 40), angleId: text(a.angleId, 40),
     productIds: [...new Set(arr(a.productIds).filter((x): x is string => typeof x === 'string'))].slice(0, 20),
     ads: a.ads !== null && a.ads !== '' && Number.isInteger(ads) && ads >= 1 && ads <= MAX_ADS ? ads : null,
+    versions: Number.isInteger(versions) && versions >= 1 && versions <= VERSIONS.length ? versions : EMPTY_ANSWERS.versions,
     sizes: Array.isArray(a.sizes) ? SIZES.map(s => s.id).filter(s => (a.sizes as unknown[]).includes(s)) : [...EMPTY_ANSWERS.sizes],
     due: /^\d{4}-\d{2}-\d{2}$/.test(text(a.due)) ? text(a.due) : '',
+    pageType: PAGE_TYPES.find(t => t.id === a.pageType)?.id ?? '',
     landing: text(a.landing, 2000),
     offerMode: a.offerMode === 'none' || a.offerMode === 'offer' ? a.offerMode : '',
     offer: text(a.offer),
@@ -115,6 +132,9 @@ export const readPin = (raw: unknown): Pin | null => {
 }
 /** "32.00" is "$32.00". A price someone wrote out themselves stays as they wrote it. */
 export const money = (price: string) => (/^[\d.,]+( to [\d.,]+)?$/.test(price.trim()) ? price.trim().replace(/[\d.,]+/g, '$$$&') : price.trim())
+/** Every link the ads lead to. Each product's ads lead to its own page. */
+export const leadsTo = (a: Answers, products: Product[]): string[] =>
+  [...new Set((a.pageType === 'product' ? products.map(p => p.url) : [a.landing]).map(safeUrl).filter(Boolean))]
 export const readPoints = (raw: unknown): Point[] =>
   arr(raw).map(rec).map(p => ({ feature: text(p.feature, 500), benefit: text(p.benefit, 500) })).filter(p => p.feature || p.benefit).slice(0, 12)
 /** The same product in the brand's store. */
@@ -147,7 +167,9 @@ export function requestMissing(a: Answers, ctx: FormContext): { step: number; te
   need(3, a.ads, `Say how many ads you need, from 1 to ${MAX_ADS}`)
   need(3, a.sizes.length, 'Choose at least one size')
   need(3, a.due, 'Choose the date you need them')
-  need(3, safeUrl(a.landing), 'Add the page the ads lead to, starting with https://')
+  need(3, a.pageType, 'Choose where the ads lead')
+  if (a.pageType === 'product') for (const p of chosen) need(3, safeUrl(p.url), `Add the link to the page of ${p.name}, starting with https://`)
+  else if (a.pageType) need(3, safeUrl(a.landing), `Add the link to the ${pageLabel(a.pageType).toLowerCase()}, starting with https://`)
   need(4, a.offerMode, 'Say if there is an offer')
   need(4, a.offerMode !== 'offer' || a.offer.trim(), 'Write what the offer is')
   need(4, a.showPrice, 'Say if the ads can show the price')
@@ -159,18 +181,20 @@ export function requestMissing(a: Answers, ctx: FormContext): { step: number; te
 
 // ── ads and concepts ─────────────────────────────────────────────────────
 
-/** 20 ads = 10 concepts in an A and a B version. An odd number leaves the last concept with only A. */
-export function conceptPlan(ads: number): { n: number; versions: Version[] }[] {
-  return Array.from({ length: Math.ceil(ads / 2) }, (_, i) => ({ n: i + 1, versions: i * 2 + 1 < ads ? ['A', 'B'] : ['A'] }))
+/** 12 ads in 3 versions = 4 concepts, each as A, B and C. If it doesn't divide evenly, the last concept gets fewer. */
+export function conceptPlan(ads: number, versions: number): { n: number; versions: Version[] }[] {
+  return Array.from({ length: Math.ceil(ads / versions) }, (_, i) => ({ n: i + 1, versions: VERSIONS.slice(0, Math.min(versions, ads - i * versions)) }))
 }
-export function describeAds(ads: number | null, sizes: number): string {
+/** The total for this many concepts, kept within what one request can hold. */
+export const totalAds = (concepts: number, versions: number) => Math.min(concepts, Math.floor(MAX_ADS / versions)) * versions
+export function describeAds(ads: number | null, versions: number, sizes: number): string {
   if (!ads) return ''
-  const plan = conceptPlan(ads)
-  const pairs = plan.filter(c => c.versions.length === 2).length
-  const single = plan.length - pairs
+  const plan = conceptPlan(ads, versions)
+  const full = plan.filter(c => c.versions.length === plan[0].versions.length).length
   const s = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
-  const what = pairs && single ? `${s(pairs, 'concept')} in two versions and 1 with a single version`
-    : pairs ? `${s(pairs, 'concept')}, each in two versions` : '1 concept in one version'
+  const each = s(plan[0].versions.length, 'version')
+  const what = full < plan.length ? `${s(full, 'concept')} in ${each} and 1 in ${s(plan[full].versions.length, 'version')}`
+    : `${s(full, 'concept')}${full > 1 ? ', each' : ''} in ${each}`
   return `${s(ads, 'ad')}: ${what}. ${s(ads * sizes, 'file')} in ${s(sizes, 'size')}.`
 }
 
@@ -189,7 +213,7 @@ export function sizeOf(width: number, height: number): Size | null {
 /** "Harbor_Mug_04B_vertical.jpg" is concept 4, version B. The size comes from the picture, not the name. */
 export function adFromFileName(name: string): { n: number; version: Version } | null {
   const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[_\-\s](vertical|square|wide|4x5|9x16|1x1|16x9)$/i, '')
-  const m = base.match(/(?:^|[^a-z0-9])0*(\d{1,2})\s*([ab])$/i)
+  const m = base.match(/(?:^|[^a-z0-9])0*(\d{1,2})\s*([a-e])$/i)
   return m && Number(m[1]) > 0 ? { n: Number(m[1]), version: m[2].toUpperCase() as Version } : null
 }
 
@@ -218,7 +242,7 @@ export const checksDone = (c: Check[]) => c.every(x => x.pass === true || (x.pas
 
 export interface Concept {
   id: string; n: number; versions: Version[]; name: string; why: string; reference_url: string | null; reference_label: string
-  take: string; change: string; notes: string; headline_a: string; headline_b: string; small_text: string; button: string
+  take: string; change: string; notes: string; headline_a: string; headline_b: string; headline_c: string; headline_d: string; headline_e: string; small_text: string; button: string
   photo_url: string | null; layout: Layout; review: Review
 }
 export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_name: string; created_at: string; from_client: boolean; pin: Pin | null }
@@ -229,11 +253,13 @@ export interface AdFile { size: Size; path: string; url: string }
 export interface Round { id: string; round: number; checks: Check[]; lead: Review; review: Review; reviewed_at: string | null; client: 'fix' | null; files: AdFile[] }
 export interface Ad { id: string; concept_id: string; n: number; version: Version; rounds: Round[] }
 
+export const headlineKey = (v: Version) => `headline_${v.toLowerCase() as Lowercase<Version>}` as const
+export const headline = (c: Concept, v: Version) => c[headlineKey(v)]
+
 export function conceptMissing(c: Concept): string[] {
   return [
     !c.name.trim() && 'a name', !c.why.trim() && 'why it should work', !c.reference_url && 'a reference ad',
-    !c.headline_a.trim() && 'the headline for version A',
-    c.versions.includes('B') && !c.headline_b.trim() && 'the headline for version B',
+    ...c.versions.map(v => !headline(c, v).trim() && `the headline for version ${v}`),
     !c.photo_url && 'a product photo',
   ].filter((x): x is string => !!x)
 }

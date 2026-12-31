@@ -11,7 +11,7 @@
 --                              the brand so they are written once.
 --   brand_request_owners       who is getting a brand file we still miss
 --   creative_requests          one job: the form's answers and where the job is
---   creative_request_concepts  one idea in the brief, with an A and a B version
+--   creative_request_concepts  one idea in the brief, in versions A to E
 --   creative_request_questions what the maker needs decided before making ads
 --   creative_request_ads       one ad (concept + version). Never changes.
 --   creative_request_rounds    one try at an ad. Round 1 is the QA report, 2 is
@@ -124,6 +124,9 @@ CREATE TABLE IF NOT EXISTS public.creative_request_concepts (
   notes           TEXT NOT NULL DEFAULT '',
   headline_a      TEXT NOT NULL DEFAULT '',
   headline_b      TEXT NOT NULL DEFAULT '',
+  headline_c      TEXT NOT NULL DEFAULT '',
+  headline_d      TEXT NOT NULL DEFAULT '',
+  headline_e      TEXT NOT NULL DEFAULT '',
   small_text      TEXT NOT NULL DEFAULT '',
   button          TEXT NOT NULL DEFAULT '',
   photo_url       TEXT,
@@ -150,7 +153,7 @@ CREATE TABLE IF NOT EXISTS public.creative_request_ads (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   request_id UUID NOT NULL REFERENCES public.creative_requests(id) ON DELETE CASCADE,
   concept_id UUID NOT NULL REFERENCES public.creative_request_concepts(id) ON DELETE CASCADE,
-  version    TEXT NOT NULL CHECK (version IN ('A', 'B')),
+  version    TEXT NOT NULL CHECK (version IN ('A', 'B', 'C', 'D', 'E')),
   UNIQUE (concept_id, version)
 );
 CREATE INDEX IF NOT EXISTS creative_request_ads_req_idx ON public.creative_request_ads (request_id);

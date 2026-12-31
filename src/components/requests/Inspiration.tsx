@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { uploadImage } from '@/lib/requests/upload'
-import type { Answers, Idea } from '@/lib/requests/model'
+import { conceptPlan, type Answers, type Idea } from '@/lib/requests/model'
 import Zoom from './Zoom'
 import s from './requests.module.css'
 
@@ -49,7 +49,7 @@ export default function Inspiration({ requestId, a, set }: { requestId: string; 
     setBusy(-1)
     if (r.ok) idea(i, { image: r.url }); else setError(r.error)
   }
-  const need = a.ads ? Math.ceil(a.ads / 2) : 0
+  const need = a.ads ? conceptPlan(a.ads, a.versions).length : 0
   const have = a.picks.length + a.ideas.length
   return (
     <div className={s.col16}>
