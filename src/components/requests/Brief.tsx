@@ -5,23 +5,24 @@ import { Fragment, useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
 import { addQuestion, answerQuestion, removeQuestion, reviewConcept, saveConcept, sendBrief, sendBriefReview, type ConceptPatch } from '@/lib/requests/actions'
 import { uploadImage } from '@/lib/requests/upload'
-import { conceptMissing, headline, headlineKey, LAYOUTS, type Comment, type Concept, type Question } from '@/lib/requests/model'
-import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
+import { conceptMissing, headline, headlineKey, LAYOUTS, type Comment, type Concept, toAnswerInBrief, type Question } from '@/lib/requests/model'
+import { CommentList, Comments, Reply, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Sketch from './Sketch'
 import Zoom from './Zoom'
 import type { PastNote, Rule } from '@/lib/requests/rules'
 import Rules from './Rules'
 import s from './requests.module.css'
 
-interface Props { requestId: string; status: string; concepts: Concept[]; comments: Comment[]; questions: Question[]; photos: { url: string; name: string }[]; said: { rules: Rule[]; past: PastNote[] }; canEdit: boolean; canReview: boolean }
+interface Props { requestId: string; status: string; concepts: Concept[]; comments: Comment[]; questions: Question[]; photos: { url: string; name: string }[]; said: { rules: Rule[]; past: PastNote[] }; canEdit: boolean; canReview: boolean; makerId: string | null }
 
-export default function Brief({ requestId, status, concepts, comments, questions, photos, said, canEdit, canReview }: Props) {
+export default function Brief({ requestId, status, concepts, comments, questions, photos, said, canEdit, canReview, makerId }: Props) {
   const drafts = useDrafts(requestId)
   const editing = status === 'brief' && canEdit
   const reviewing = status === 'brief_review' && canReview
   const about = (c: Concept) => comments.filter(x => x.concept_id === c.id)
   const marked = concepts.filter(c => c.review).length
   const written = concepts.filter(c => !conceptMissing(c).length).length
+  const answer = (c: Concept) => toAnswerInBrief(c, comments, makerId), open = editing ? concepts.flatMap(answer).filter(x => !x.reply).length : 0
   // Edits still on their way to the server, flushed before the brief is sent.
   const saving = useRef(new Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>())
   return (
@@ -29,7 +30,7 @@ export default function Brief({ requestId, status, concepts, comments, questions
       {(said.rules.length > 0 || said.past.length > 0) && <Rules {...said} />}
       <Questions {...{ requestId, questions, editing, reviewing }} />
       {concepts.map(c => editing && c.review !== 'ok'
-        ? <ConceptEditor key={c.id} {...{ requestId, c, photos, comments: about(c), saving }} />
+        ? <ConceptEditor key={c.id} {...{ requestId, c, photos, comments: about(c), answer: answer(c), saving }} />
         : <article key={c.id} id={`c${c.n}`} className={s.concept}>
           <div className={s.col16}>
             <h3>Concept {c.n}. {c.name || 'Not written yet'}</h3>
@@ -45,7 +46,7 @@ export default function Brief({ requestId, status, concepts, comments, questions
             <Comments id={c.id} about={{ conceptId: c.id }} comments={about(c)} drafts={drafts} hint={reviewing ? 'Say what to change' : 'Add a comment'} />
           </aside>
         </article>)}
-      {editing && <SendBar progress={`${written} of ${concepts.length} concepts written`} label="Send the brief for review"
+      {editing && <SendBar progress={`${written} of ${concepts.length} concepts written${open ? `, ${open} comment${open === 1 ? '' : 's'} to reply to` : ''}`} label="Send the brief for review"
         before={async () => { for (const f of saving.current.values()) { const r = await f(); if (!r.ok) return r } return { ok: true } }} onSend={() => sendBrief(requestId)} />}
       {reviewing && <SendBar progress={`${marked} of ${concepts.length} concepts marked`} label="Send my review" before={drafts.postAll} onSend={() => sendBriefReview(requestId)} />}
     </div>
@@ -67,7 +68,7 @@ export function Words({ c }: { c: Concept }) {
   </tbody></table>
 }
 
-function ConceptEditor({ requestId, c, photos, comments, saving }: { requestId: string; c: Concept; photos: { url: string; name: string }[]; comments: Comment[]; saving: RefObject<Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>> }) {
+function ConceptEditor({ requestId, c, photos, comments, answer, saving }: { requestId: string; c: Concept; photos: { url: string; name: string }[]; comments: Comment[]; answer: Comment[]; saving: RefObject<Map<string, () => Promise<{ ok: true } | { ok: false; error: string }>>> }) {
   const [d, setD] = useState(c)
   const [state, setState] = useState('')
   const [error, setError] = useState('')
@@ -126,7 +127,8 @@ function ConceptEditor({ requestId, c, photos, comments, saving }: { requestId: 
       </div>
       <aside className={s.col16}>
         <div><h4>Still needed</h4>{missing.length ? <ul style={{ paddingLeft: 18, listStyle: 'disc' }}>{missing.map(m => <li key={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</li>)}</ul> : <p className={s.good}>✓ Ready to send</p>}</div>
-        {comments.length > 0 && <div><h4>{c.review === 'fix' ? 'The strategist wants this changed' : 'Comments'}</h4><CommentList comments={comments} /></div>}
+        {comments.length > 0 && <div><h4>{c.review === 'fix' ? 'The strategist wants this changed' : 'Comments'}</h4>{answer.length > 0 && <p className={`${s.mu} ${s.sm}`}>Reply to each comment with what you did about it. You can’t send the brief until every one has a reply.</p>}
+          <CommentList comments={comments} reply={x => (answer.some(a => a.id === x.id) ? <Reply requestId={requestId} c={x} onSaving={p => saving.current.set(`reply:${x.id}`, () => p)} /> : null)} /></div>}
       </aside>
     </article>
   )

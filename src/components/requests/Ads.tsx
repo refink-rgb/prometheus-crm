@@ -6,21 +6,24 @@ import { useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
 import { attachAdFile, reviewAd, saveChecks, sendAds, sendAdsReview, type AdStage } from '@/lib/requests/actions'
 import { imageSize, uploadImage } from '@/lib/requests/upload'
-import { adCode, adFileName, adFromFileName, checksDone, headline, numberPins, productPhotos, roundBefore, roundLabel, roundOf, roundReady, sizeOf, toReview, type Ad, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
-import { CommentList, Comments, SendBar, useDrafts, Verdict } from './ReviewBits'
+import { adCode, adFileName, adFromFileName, checksDone, headline, numberPins, productPhotos, roundBefore, roundLabel, roundOf, roundReady, sizeOf, toAnswer, toReview, type Ad, type Check, type Comment, type Concept, type Product, type Round, type Size } from '@/lib/requests/model'
+import { CommentList, Comments, Reply, SendBar, useDrafts, Verdict } from './ReviewBits'
 import Pics from './Pics'
 import Zoom from './Zoom'
 import s from './requests.module.css'
 
-interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; products: Product[]; comments: Comment[]; canEdit: boolean; stage: AdStage | null; leadPassedAt: string | null }
+interface Props { requestId: string; round: number; live: boolean; status: string; sizes: Size[]; prefix: string; ads: Ad[]; concepts: Concept[]; products: Product[]; comments: Comment[]; canEdit: boolean; stage: AdStage | null; leadPassedAt: string | null; makerId: string | null }
 
-export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, products, comments, canEdit, stage, leadPassedAt }: Props) {
+type Saving = RefObject<Map<string, Promise<{ ok: true } | { ok: false; error: string }>>>
+
+export default function Ads({ requestId, round, live, status, sizes, prefix, ads, concepts, products, comments, canEdit, stage, leadPassedAt, makerId }: Props) {
   const drafts = useDrafts(requestId)
   // The strategist also gets ads the lead passed in an earlier round, so nothing skips their check.
   const list = live && status === 'ads_review' ? toReview(ads, 'strategist', round, leadPassedAt) : ads.map(ad => ({ ad, r: roundOf(ad, round) })).filter((x): x is { ad: Ad; r: Round } => !!x.r)
   const making = live && status === 'making' && canEdit
   const reviewing = live && !!stage
   const saving = useRef(new Map<string, Promise<{ ok: true } | { ok: false; error: string }>>())
+  const open = making ? list.reduce((n, x) => n + toAnswer(x.ad, x.r.round, comments, makerId).filter(c => !c.reply).length, 0) : 0
   const concept = (ad: Ad) => concepts.find(c => c.id === ad.concept_id)
   if (live && status === 'making' && !canEdit) {
     return <div className={s.box}><b>The ads are being made.</b><p>{list.filter(x => roundReady(x.r, sizes)).length} of {list.length} are made and checked. You’ll get a notification when they’re all ready.</p></div>
@@ -31,12 +34,13 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
       {making && <BulkUpload {...{ requestId, sizes, prefix, list }} />}
       {list.map(({ ad, r }) => {
         const c = concept(ad), code = adCode(ad.n, ad.version), before = roundBefore(ad, r.round), mark = stage === 'lead' ? r.lead : r.review
-        const mine = comments.filter(x => x.round_id === r.id), asked = before ? comments.filter(x => x.round_id === before.id) : []
+        const mine = comments.filter(x => x.round_id === r.id), asked = before ? comments.filter(x => x.round_id === before.id) : [], answer = making ? toAnswer(ad, r.round, comments, makerId) : []
         return (
           <article key={r.id} id={`ad${code}`} className={s.ad} style={before ? { gridTemplateColumns: 'minmax(0,1fr)' } : undefined}>
             <div className={s.col16}>
               <div><h3>{code}. {(c && headline(c, ad.version)) || c?.name}</h3><p className={`${s.mu} ${s.sm}`}>Concept {ad.n}, {c?.name}</p></div>
-              {asked.length > 0 && <div className={s.quote}><b>What was asked for</b><CommentList comments={asked} /></div>}
+              {asked.length > 0 && <div className={s.quote}><b>{before?.client === 'reject' ? 'The client rejected this ad. Start it over.' : 'What was asked for'}</b>{making && <p className={`${s.mu} ${s.sm}`}>Reply to each comment with what you did about it. You can’t send the ads until every one has a reply.</p>}
+                <CommentList comments={asked} reply={making ? c => (answer.some(a => a.id === c.id) ? <Reply requestId={requestId} c={c} onSaving={p => saving.current.set(c.id, p)} /> : null) : undefined} /></div>}
               {before ? <div className={s.cmp}>
                 <div className={s.col}><h4>Before</h4><Pics files={before.files} sizes={sizes} code={code} pins={numberPins(asked)} /></div>
                 <div className={s.col}><h4>{roundLabel(r.round)}</h4><Pics files={r.files} sizes={sizes} code={code} pins={numberPins(mine)} /></div>
@@ -50,16 +54,17 @@ export default function Ads({ requestId, round, live, status, sizes, prefix, ads
                 <h4>{reviewing ? `Your review of ${code}` : 'Review'}</h4>
                 {reviewing ? <Verdict label={`Ad ${code}`} value={mark} disabled={false} onPick={v => reviewAd(requestId, stage!, r.id, v)} />
                   : <ul className={s.checks}>{([['Client lead', r.lead], ['Strategist', r.review], ...(r.client ? [['Client', r.client] as const] : [])] as const).map(([w, v]) =>
-                    <li key={w} style={{ display: 'block' }}>{w}: <span className={v === 'ok' ? s.good : s.mu}>{v === 'ok' ? '✓ Approved' : v === 'fix' ? 'Needs changes' : 'Not reviewed yet'}</span></li>)}</ul>}
+                    <li key={w} style={{ display: 'block' }}>{w}: <span className={v === 'ok' ? s.good : s.mu}>{v === 'ok' ? '✓ Approved' : v === 'fix' ? 'Needs changes' : v === 'reject' ? 'Rejected' : 'Not reviewed yet'}</span></li>)}</ul>}
               </div>}
               {(!making || mine.length > 0) && <Comments id={r.id} about={{ roundId: r.id }} comments={mine} drafts={drafts} hint={reviewing ? 'Say what to change' : 'Add a comment'} />}
             </div>
           </article>
         )
       })}
-      {making && <SendBar progress={`${list.filter(x => roundReady(x.r, sizes)).length} of ${list.length} ads made and checked`} label="Send to the client lead"
+      {making && <SendBar progress={`${list.filter(x => roundReady(x.r, sizes)).length} of ${list.length} ads made and checked${open ? `, ${open} comment${open === 1 ? '' : 's'} to reply to` : ''}`} label="Send to the client lead"
         before={async () => { for (const p of saving.current.values()) { const r = await p; if (!r.ok) return r } return { ok: true } }} onSend={() => sendAds(requestId)} />}
-      {reviewing && <SendBar progress={`${list.filter(x => (stage === 'lead' ? x.r.lead : x.r.review)).length} of ${list.length} ads marked`} label="Send my review" before={drafts.postAll} onSend={() => sendAdsReview(requestId, stage!)} />}
+      {reviewing && <SendBar progress={`${list.filter(x => (stage === 'lead' ? x.r.lead : x.r.review)).length} of ${list.length} ads marked`} label="Send my review" before={drafts.postAll} onSend={() => sendAdsReview(requestId, stage!)}
+        confirm={{ title: 'Send these ads to the client?', body: n => `You approved ${n === 1 ? 'the ad' : `all ${n} ads`}. ${n === 1 ? 'It goes' : 'They go'} to the client for review as soon as you confirm.`, yes: 'Yes, send to the client', onYes: () => sendAdsReview(requestId, stage!, true) }} />}
     </div>
   )
 }
@@ -120,7 +125,7 @@ function BulkUpload({ requestId, sizes, prefix, list }: { requestId: string; siz
   )
 }
 
-function CheckEditor({ requestId, r, code, saving }: { requestId: string; r: Round; code: string; saving: RefObject<Map<string, Promise<{ ok: true } | { ok: false; error: string }>>> }) {
+function CheckEditor({ requestId, r, code, saving }: { requestId: string; r: Round; code: string; saving: Saving }) {
   const router = useRouter()
   const [checks, setChecks] = useState<Check[]>(r.checks)
   const [error, setError] = useState('')

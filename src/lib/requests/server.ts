@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { brandReadiness, type Readiness, type ReadinessInput } from './readiness'
 import {
   readAnswers, readChecks, readPin, readPhotos, readPoints, SIZES, isSize,
-  type Ad, type AdFile, type Answers, type BrandOption, type Comment, type Competitor, type Concept, type Product, type Question, type Review, type Size, type Snapshot, type Status,
+  type Ad, type AdFile, type Answers, type BrandOption, type ClientReview, type Comment, type Competitor, type Concept, type Product, type Question, type Review, type Size, type Snapshot, type Status,
 } from './model'
 
 type Db = SupabaseClient
@@ -125,7 +125,7 @@ export async function loadRequest(db: Db, id: string): Promise<{ missing: boolea
     of('creative_request_ads', 'id, concept_id, version', 'version'),
     of('creative_request_rounds', 'id, ad_id, round, checks, lead_review, review, reviewed_at, client_review', 'round'),
     of('creative_request_files', 'round_id, size, path', 'size'),
-    of('creative_request_comments', 'id, concept_id, round_id, body, author_name, from_client, pin, created_at', 'created_at'),
+    of('creative_request_comments', 'id, concept_id, round_id, body, author_id, author_name, from_client, pin, reply, reply_by, created_at', 'created_at'),
     of('creative_request_questions', 'id, question, answer, answered_by', 'created_at'),
   ])
   const list = concepts as unknown as Concept[]
@@ -145,7 +145,7 @@ export async function loadRequest(db: Db, id: string): Promise<{ missing: boolea
         id: a.id as string, concept_id: a.concept_id as string, n: nOf.get(a.concept_id as string) ?? 0, version: a.version as Ad['version'],
         rounds: rounds.filter(r => r.ad_id === a.id).map(r => ({
           id: r.id as string, round: r.round as number, checks: readChecks(r.checks), lead: (r.lead_review as Review) ?? null, review: (r.review as Review) ?? null,
-          reviewed_at: (r.reviewed_at as string) ?? null, client: r.client_review === 'fix' ? 'fix' as const : null, files: filesOf(r.id),
+          reviewed_at: (r.reviewed_at as string) ?? null, client: r.client_review === 'fix' || r.client_review === 'reject' ? r.client_review as ClientReview : null, files: filesOf(r.id),
         })),
       })).sort((a, b) => a.n - b.n || a.version.localeCompare(b.version)),
       comments: comments.map(c => ({ ...c, pin: readPin(c.pin) })) as unknown as Comment[],

@@ -11,7 +11,7 @@ import { createNotifications } from '@/lib/notifications'
 import { createServiceClient } from '@/lib/supabase/service'
 import { clientView } from './client'
 import { clientUser } from './client-access'
-import { MAX_CLIENT_NOTES, readPin, type Pin } from './model'
+import { MAX_CLIENT_NOTES, readPin, REJECT_WORDS, words, type Pin } from './model'
 import { loadRequest, type RequestDetail } from './server'
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -56,18 +56,23 @@ const noteId = (roundId: string, i: number) => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-export async function askForChanges(id: string, seen: string[], notes: Record<string, { body: string; pin: Pin | null }[]>): Promise<Result> {
+export async function askForChanges(id: string, seen: string[], answers: Record<string, { reject: boolean; notes: { body: string; pin: Pin | null }[] }>): Promise<Result> {
   const a = await answering(id, seen)
   if (!a) return MOVED
   const { me, db, d, ids } = a
   const asked = ids.flatMap(roundId => {
-    const list: unknown = notes && typeof notes === 'object' ? notes[roundId] : null
+    const answer = answers && typeof answers === 'object' ? answers[roundId] : null
+    if (!answer) return []
+    const list: unknown = answer.notes
     const said = (Array.isArray(list) ? list : []).slice(0, MAX_CLIENT_NOTES).flatMap((v: { body?: unknown; pin?: unknown } | null) => {
       const body = typeof v?.body === 'string' ? v.body.trim().slice(0, 4000) : ''
       return body ? [{ body, pin: readPin(v?.pin) }] : []
     })
-    return said.length ? [{ roundId, said }] : []
+    return [{ roundId, said, reject: answer.reject === true }]
   })
+  const silent = asked.find(x => !x.said.length)
+  if (silent) return no('Write what to change in each ad.')
+  if (asked.some(x => x.reject && words(x.said.map(c => c.body).join(' ')) < REJECT_WORDS)) return no(`Write why you rejected each ad, in at least ${REJECT_WORDS} words.`)
   if (!asked.length) return no('Write what to change under at least one ad.')
   const round = d.request.current_round, at = Date.now()
   // An earlier try that failed halfway may have left comments they have since removed.
@@ -84,10 +89,14 @@ export async function askForChanges(id: string, seen: string[], notes: Record<st
     .eq('id', id).eq('status', 'client_review').eq('current_round', round).select('id')
   if (error) { console.error('[requests] client changes:', error.message); return LOST }
   if (!data?.length) return MOVED
-  const mark = await db.from('creative_request_rounds').update({ client_review: 'fix' }).in('id', asked.map(x => x.roundId))
-  if (mark.error) console.error('[requests] marking what the client sent back:', mark.error.message)
+  const rejected = asked.filter(x => x.reject).length, fixes = asked.length - rejected
+  for (const [review, n] of [['fix', fixes], ['reject', rejected]] as const) {
+    if (!n) continue
+    const mark = await db.from('creative_request_rounds').update({ client_review: review }).in('id', asked.filter(x => x.reject === (review === 'reject')).map(x => x.roundId))
+    if (mark.error) console.error('[requests] marking what the client sent back:', mark.error.message)
+  }
   after(() => learnFromRequests(db, d.request.brand_id, { to: [d.request.strategist_id, d.request.lead_id, d.request.maker_id], link: `/requests/${id}` }))
-  await tellTeam(d, me.name, `The client wants changes to ${asked.length} ad${asked.length === 1 ? '' : 's'}`)
+  await tellTeam(d, me.name, `The client ${[fixes && `wants changes to ${fixes} ad${fixes === 1 ? '' : 's'}`, rejected && `rejected ${rejected} ad${rejected === 1 ? '' : 's'}`].filter(Boolean).join(' and ')}`)
   refresh(id)
   return { ok: true }
 }

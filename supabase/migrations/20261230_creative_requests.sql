@@ -182,8 +182,9 @@ CREATE TABLE IF NOT EXISTS public.creative_request_rounds (
   review      TEXT CHECK (review IS NULL OR review IN ('ok', 'fix')),
   reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   reviewed_at TIMESTAMPTZ,
-  -- Set only when the client sends this ad back. Their yes is for the whole batch.
-  client_review TEXT CHECK (client_review IS NULL OR client_review = 'fix'),
+  -- Set only when the client sends this ad back: 'fix' to change it, 'reject' to
+  -- start it over. Their yes is for the whole batch.
+  client_review TEXT CHECK (client_review IS NULL OR client_review IN ('fix', 'reject')),
   UNIQUE (ad_id, round)
 );
 CREATE INDEX IF NOT EXISTS creative_request_rounds_req_idx ON public.creative_request_rounds (request_id, round);
@@ -213,6 +214,9 @@ CREATE TABLE IF NOT EXISTS public.creative_request_comments (
   pin         JSONB,
   -- Written by the client. Only these are ever shown back to the client.
   from_client BOOLEAN NOT NULL DEFAULT FALSE,
+  -- What whoever fixed the ad says they did about it. The ad can't be sent on without it.
+  reply       TEXT CHECK (reply IS NULL OR length(btrim(reply)) BETWEEN 1 AND 2000),
+  reply_by    TEXT,
   -- When the client's words were last read for rules (lib/brands/learn-rules.ts).
   rules_read_at TIMESTAMPTZ,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -265,7 +265,7 @@ export interface Concept {
   take: string; change: string; notes: string; headline_a: string; headline_b: string; headline_c: string; headline_d: string; headline_e: string; small_text: string; button: string
   photo_url: string | null; layout: Layout; review: Review
 }
-export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_name: string; created_at: string; from_client: boolean; pin: Pin | null }
+export interface Comment { id: string; concept_id: string | null; round_id: string | null; body: string; author_id: string | null; author_name: string; created_at: string; from_client: boolean; pin: Pin | null; reply: string | null; reply_by: string | null }
 /** A spot on one size of an ad, from 0 to 1 across and down. */
 export interface Pin { size: Size; x: number; y: number }
 /** The most comments a client can leave on one ad in one round. */
@@ -277,7 +277,9 @@ export function numberPins<T extends { pin: Pin | null }>(items: T[]): (T & { n:
 }
 export interface Question { id: string; question: string; answer: string | null; answered_by: string | null }
 export interface AdFile { size: Size; path: string; url: string }
-export interface Round { id: string; round: number; checks: Check[]; lead: Review; review: Review; reviewed_at: string | null; client: 'fix' | null; files: AdFile[] }
+/** A client can send an ad back to be changed, or reject it so it starts over. Both need words. */
+export type ClientReview = 'fix' | 'reject'
+export interface Round { id: string; round: number; checks: Check[]; lead: Review; review: Review; reviewed_at: string | null; client: ClientReview | null; files: AdFile[] }
 export interface Ad { id: string; concept_id: string; n: number; version: Version; rounds: Round[] }
 
 export const headlineKey = (v: Version) => `headline_${v.toLowerCase() as Lowercase<Version>}` as const
@@ -296,7 +298,20 @@ export const roundOf = (ad: Ad, round: number) => ad.rounds.find(r => r.round ==
 export const roundBefore = (ad: Ad, round: number) => ad.rounds.filter(r => r.round < round).sort((a, b) => b.round - a.round)[0] ?? null
 /** The newest try the strategist approved and the client didn't send back. This is what the client sees and what gets downloaded. */
 export const approvedRound = (ad: Ad): Round | null =>
-  [...ad.rounds].sort((a, b) => b.round - a.round).find(r => r.review === 'ok' && r.client !== 'fix') ?? null
+  [...ad.rounds].sort((a, b) => b.round - a.round).find(r => r.review === 'ok' && !r.client) ?? null
+
+/** A rejection needs a real reason, so "don't like it" isn't enough. */
+export const REJECT_WORDS = 5
+/** The comments whoever fixes the work has to answer: everyone's but their own. */
+const byOthers = (c: Comment, makerId: string | null) => c.from_client || !c.author_id || c.author_id !== makerId
+/** On an ad, that is every comment on the last try. */
+export function toAnswer(ad: Ad, round: number, comments: Comment[], makerId: string | null): Comment[] {
+  const before = roundBefore(ad, round)
+  return before ? comments.filter(c => c.round_id === before.id && byOthers(c, makerId)) : []
+}
+/** In the brief, every comment on a concept that isn't approved yet. */
+export const toAnswerInBrief = (c: Concept, comments: Comment[], makerId: string | null): Comment[] =>
+  c.review === 'ok' ? [] : comments.filter(x => x.concept_id === c.id && byOthers(x, makerId))
 
 export interface AdRound { ad: Ad; r: Round }
 /** The ads to look at now. The client lead gets this round's ads. The strategist gets every ad they

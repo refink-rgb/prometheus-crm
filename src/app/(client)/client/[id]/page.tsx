@@ -33,7 +33,7 @@ export default async function ClientReviewPage({ params }: { params: Promise<{ i
       {open ? <>
         {(rules.length > 0 || asked.length > 0) && <div className={rules.length && asked.length ? s.two : s.col16}>
           {rules.length > 0 && <section className={s.box}><h3>Your rules we followed</h3><ul>{rules.map(r => <li key={r.id}>{r.rule}</li>)}</ul></section>}
-          {asked.length > 0 && <section className={s.box}><h3>What you asked for last time</h3><ul>{asked.map((a, i) => <li key={i}><b>Ad {adCode(a.code.n, a.code.version)}:</b> <span className={s.pre}>{a.body}</span></li>)}</ul></section>}
+          {asked.length > 0 && <section className={s.box}><h3>What you asked for last time</h3><ul>{asked.map((a, i) => <li key={i}><b>Ad {adCode(a.code.n, a.code.version)}:</b> <span className={s.pre}>{a.body}</span>{a.reply && <p className={`${s.pre} ${s.reply}`}><b>Our reply:</b> {a.reply}</p>}</li>)}</ul></section>}
         </div>}
         <p>Look through the {view.ads.length} ad{view.ads.length === 1 ? '' : 's'}. To ask for a change, write it beside the ad. Click a picture to drop a pin on the exact spot. If you’re happy with everything, approve them all at once at the bottom.</p>
       </> : <><ClientTrack step={clientStep(view.status)} />

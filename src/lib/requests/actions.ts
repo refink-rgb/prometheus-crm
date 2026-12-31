@@ -20,7 +20,7 @@ import { takeTurns } from './suggest'
 import { readStore, type StoreProduct } from './store'
 import {
   approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, inStore, LAYOUTS, libraryPick, MAX_PICKS, OPTION_WORDS, readAnswers, readChecks,
-  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, started, SUGGESTED, toReview, words,
+  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, toAnswer, toAnswerInBrief, adCode, safeUrl, started, SUGGESTED, toReview, words,
   type Answers, type BrandOption, type Competitor, type OptionKind, type Concept, type Layout, type Pick, type Point, type Product, type Snapshot, type Status,
 } from './model'
 
@@ -340,6 +340,8 @@ export async function sendBrief(requestId: string): Promise<Result> {
   if (isFail(r)) return r
   const todo = r.d.concepts.flatMap(c => { const m = conceptMissing(c); return m.length ? [`Concept ${c.n} still needs ${m.join(', ')}.`] : [] })
   if (todo.length) return no(todo.length === 1 ? todo[0] : `${todo.length} concepts aren’t finished. ${todo[0]}`)
+  const quiet = r.d.concepts.flatMap(c => toAnswerInBrief(c, r.d.comments, r.d.request.maker_id ?? r.me.id).filter(x => !x.reply).map(() => c.n))
+  if (quiet.length) return no(needReply(quiet.length, `concept ${quiet[0]}`))
   // Approved concepts stay approved; the ones sent back are up for review again.
   const { error } = await r.db.from('creative_request_concepts').update({ review: null, reviewed_by: null, reviewed_at: null }).eq('request_id', requestId).eq('review', 'fix')
   if (error) return failed(error, 'Could not send the brief.')
@@ -420,6 +422,24 @@ export async function saveChecks(requestId: string, roundId: string, checks: unk
   return { ok: true }
 }
 
+const needReply = (n: number, first: string) => `${n} comment${n === 1 ? ' still needs' : 's still need'} a reply saying what you did. First: ${first}.`
+
+/** What was done about one comment, on the brief or on an ad's last try. Empty takes the reply back. */
+export async function replyToComment(requestId: string, commentId: string, body: string): Promise<Result> {
+  let r = await open(requestId, 'making', 'maker')
+  if (r === MOVED) r = await open(requestId, 'brief', 'maker')
+  if (isFail(r)) return r
+  const { request, ads, concepts, comments } = r.d, maker = request.maker_id ?? r.me.id
+  const mine = request.status === 'brief' ? concepts.flatMap(c => toAnswerInBrief(c, comments, maker))
+    : ads.flatMap(a => (roundOf(a, request.current_round) ? toAnswer(a, request.current_round, comments, maker) : []))
+  if (!mine.some(c => c.id === commentId)) return MOVED
+  const reply = str(body, 2000) || null
+  const { error } = await r.db.from('creative_request_comments').update({ reply, reply_by: reply && r.me.name }).eq('id', commentId).eq('request_id', requestId)
+  if (error) return failed(error, 'Your reply wasn’t saved.')
+  refresh(requestId)
+  return { ok: true }
+}
+
 export async function sendAds(requestId: string): Promise<Result> {
   const r = await open(requestId, 'making', 'maker')
   if (isFail(r)) return r
@@ -428,6 +448,8 @@ export async function sendAds(requestId: string): Promise<Result> {
   const todo = current.filter(a => !roundReady(roundOf(a, request.current_round)!, request.sizes))
   if (!current.length) return MOVED
   if (todo.length) return no(`${todo.length} ad${todo.length === 1 ? ' still needs' : 's still need'} files or checks. First: ${adCode(todo[0].n, todo[0].version)}.`)
+  const quiet = current.flatMap(a => toAnswer(a, request.current_round, r.d.comments, request.maker_id ?? r.me.id).filter(c => !c.reply).map(() => adCode(a.n, a.version)))
+  if (quiet.length) return no(needReply(quiet.length, `ad ${quiet[0]}`))
   if (!request.lead_id) return no('Choose the client lead at the top of the page first. They check the ads before the strategist.')
   // Whoever sends the ads made them, if nobody was picked: the checks must come from other people.
   const maker_id = request.maker_id ?? r.me.id
@@ -458,7 +480,8 @@ export async function reviewAd(requestId: string, stage: AdStage, roundId: strin
 }
 
 /** The client lead's or the strategist's review. Anything sent back goes to the maker, then through both checks again. */
-export async function sendAdsReview(requestId: string, stage: AdStage): Promise<Result<{ again: number }>> {
+/** When the strategist has approved every ad, the batch only goes to the client once they confirm it (`toClient`). */
+export async function sendAdsReview(requestId: string, stage: AdStage, toClient = false): Promise<Result<{ again: number }> | { ok: false; error: ''; confirm: number }> {
   if (!isStage(stage)) return MOVED
   const r = await open(requestId, STAGE[stage], stage)
   if (isFail(r)) return r
@@ -474,6 +497,7 @@ export async function sendAdsReview(requestId: string, stage: AdStage): Promise<
     if (error) return failed(error, 'Could not send your review.')
   } else if (stage === 'strategist') {
     if (!d.ads.every(approvedRound)) return MOVED
+    if (toClient !== true) return { ok: false, error: '', confirm: d.ads.length }
   }
   const bad = await moveOn(r.db, requestId, STAGE[stage], again.length ? { status: 'making', current_round: round + 1 }
     : stage === 'lead' ? { status: 'ads_review', lead_passed_at: now() } : { status: 'client_review' })

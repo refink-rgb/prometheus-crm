@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
   adFileName, adFromFileName, checksDone, productPhotos, CHECK_QUESTIONS, conceptPlan, describeAds, totalAds, EMPTY_ANSWERS, filePrefix, inStore, money, numberPins, readAnswers, readChecks,
-  requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toReview, type Ad, type Answers, type Product, type Round,
+  requestMissing, reviewMissing, roundReady, sizeOf, approvedRound, toAnswer, toAnswerInBrief, toReview, type Concept, type Ad, type Answers, type Comment, type Product, type Round,
 } from './model'
 import type { AdRecord } from '@/lib/creative/library'
 import { readSuggestions, shortlist, takeTurns } from './suggest'
@@ -136,6 +136,15 @@ test('every ad passes both checks, and one the client sends back does so again',
   assert.deepEqual(names(toReview(later, 'strategist', 2, '2027-01-02T00:00:00Z')), ['b2'])
   assert.equal(approvedRound(later[1])?.round, 2)
   assert.equal(approvedRound(ad('b', later[1].rounds[0], r(2))), null, 'the client sent it back')
+  assert.equal(approvedRound(ad('b', r(1, ok('2027-01-01T00:00:00Z', { client: 'reject' })), r(2))), null, 'the client rejected it')
+  // Whoever fixes it answers every comment on the last try, except what they wrote themselves.
+  const said = (id: string, round_id: string, author_id: string | null, from_client = false) => ({ id, round_id, author_id, from_client }) as Comment
+  const all = [said('lead', 'r1', 'lee'), said('client', 'r1', null, true), said('own', 'r1', 'mika'), said('now', 'r2', 'lee')]
+  assert.deepEqual(toAnswer(ads[1], 2, all, 'mika').map(c => c.id), ['lead', 'client'])
+  assert.deepEqual(toAnswer(ads[1], 1, all, 'mika'), [])
+  const c = [{ id: 'x', concept_id: 'c1', author_id: 'sam' } as Comment]
+  assert.equal(toAnswerInBrief({ id: 'c1', review: 'fix' } as Concept, c, 'mika').length, 1)
+  assert.equal(toAnswerInBrief({ id: 'c1', review: 'ok' } as Concept, c, 'mika').length, 0, 'approved')
 })
 
 const ad = (id: string, brand: string, description: string, industry = 'other'): AdRecord => ({ id, brand, description, industry, public_url: `https://x.test/${id}.jpg` })
