@@ -80,6 +80,8 @@ async function library(): Promise<AdRecord[]> {
 }
 
 const lower = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '')
+/** "Magic Mind", "Magic_Mind" and "magicmind" are the same brand. */
+const sameName = (v: unknown): string => lower(v).normalize('NFKD').replace(/[^a-z0-9]/g, '')
 const list = (v: string | null): string[] =>
   (v ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
 
@@ -142,7 +144,10 @@ export async function GET(request: Request) {
   const person = p.get('person')          // 'with' | 'no'
   const q = (p.get('q') ?? '').trim().toLowerCase()
 
+  const brand = sameName(p.get('brand'))
+
   let hits = ads
+  if (p.get('brand')) hits = brand ? hits.filter(a => sameName(a.brand) === brand) : []
   if (industry.length) hits = hits.filter(a => industry.includes(lower(a.industry)))
   if (archetype.length) hits = hits.filter(a => archetype.includes(lower(a.ad_archetype)))
   if (mood.length) hits = hits.filter(a => mood.includes(lower(a.color_mood)))

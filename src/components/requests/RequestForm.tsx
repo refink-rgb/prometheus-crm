@@ -10,8 +10,8 @@ import { uploadImage } from '@/lib/requests/upload'
 import type { StoreProduct } from '@/lib/requests/store'
 import type { Readiness } from '@/lib/requests/readiness'
 import {
-  conceptPlan, describeAds, inSentence, inStore, leadsTo, MAX_ADS, money, OPTION_WORDS, PAGE_TYPES, pageLabel, requestMissing, safeUrl, SIZES, STEPS, totalAds, VERSIONS, words,
-  type Answers, type BrandOption, type Gap, type OptionKind, type Product,
+  conceptPlan, describeAds, describeIdeas, inSentence, inStore, leadsTo, MAX_ADS, money, OPTION_WORDS, PAGE_TYPES, pageLabel, requestMissing, safeUrl, SIZES, STEPS, totalAds, VERSIONS, words,
+  type Answers, type BrandOption, type Competitor, type Gap, type OptionKind, type Product,
 } from '@/lib/requests/model'
 import BrandChecklist from './BrandChecklist'
 import Inspiration from './Inspiration'
@@ -25,9 +25,9 @@ const homePage = (site: string) => (site.trim() ? safeUrl(/^https?:\/\//i.test(s
 
 type Set = (patch: Partial<Answers>) => void
 
-export default function RequestForm({ requestId, brand, initial, initialTitle, readiness, gaps, options: savedOptions, products: savedProducts, canOpenBrand, people }: {
+export default function RequestForm({ requestId, brand, initial, initialTitle, readiness, gaps, options: savedOptions, products: savedProducts, competitors: savedCompetitors, canOpenBrand, people }: {
   requestId: string; brand: { id: string; name: string; website: string }; initial: Answers; initialTitle: string
-  readiness: Readiness; gaps: Gap[]; options: BrandOption[]; products: Product[]; canOpenBrand: boolean; people: { id: string; name: string }[]
+  readiness: Readiness; gaps: Gap[]; options: BrandOption[]; products: Product[]; competitors: Competitor[]; canOpenBrand: boolean; people: { id: string; name: string }[]
 }) {
   const router = useRouter()
   const confirm = useConfirm()
@@ -35,6 +35,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
   const [title, setTitle] = useState(initialTitle)
   const [options, setOptions] = useState(savedOptions)
   const [products, setProducts] = useState(savedProducts)
+  const [competitors, setCompetitors] = useState(savedCompetitors)
   const [step, setStep] = useState(0)
   const [state, setState] = useState<{ text: string; bad?: boolean }>({ text: 'Answers save as you go' })
   const [error, setError] = useState('')
@@ -202,7 +203,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
         <label className={s.field}><span>Is there a theme or moment? <small>Optional</small></span><input value={a.theme} maxLength={400} onChange={e => set({ theme: e.target.value })} placeholder="New Year" /></label>
       </div>}
 
-      {step === 5 && <Inspiration requestId={requestId} a={a} set={set} />}
+      {step === 5 && <Inspiration requestId={requestId} brand={brand} competitors={competitors} setCompetitors={setCompetitors} a={a} set={set} now={() => latest.current.a} />}
 
       {step === 6 && <div className={s.col16}>
         {missing.filter(m => m.step < 6).length > 0 && <div className={`${s.box} ${s.boxBad}`}><b>Still to do before you can send</b>
@@ -213,7 +214,7 @@ export default function RequestForm({ requestId, brand, initial, initialTitle, r
             ['Products', chosen.map(p => (p.price ? `${p.name}, now ${money(p.price)}` : p.name)).join('\n'), 2],
             ['Ads', describeAds(a.ads, a.versions, a.sizes.length), 3], ['Needed by', a.due, 3], ['Leads to', [pageLabel(a.pageType), ...leadsTo(a, chosen)].filter(Boolean).join(', '), 3],
             ['Offer', a.offerMode === 'none' ? 'No offer' : a.offer, 4], ['Price in ads', a.showPrice === 'yes' ? 'Yes' : a.showPrice === 'no' ? 'No' : '', 4],
-            ['Ideas', a.picks.length + a.ideas.length ? `${a.picks.length} from the library, ${a.ideas.length} of your own` : '', 5],
+            ['Ideas', describeIdeas(a), 5],
           ] as [string, string | undefined, number][]).map(([k, v, n]) => <tr key={k}><th scope="row">{k}</th><td className={v ? s.pre : s.bad}>{v || 'Not filled in'}</td><td style={{ width: 70 }}><button type="button" className={s.link} onClick={() => go(n)} aria-label={`Change ${k.toLowerCase()}`}>Change</button></td></tr>)}
         </tbody></table>
         <label className={s.field}><span>Anything else we should know? <small>Optional</small></span><textarea value={a.note} onChange={e => set({ note: e.target.value })} /></label>

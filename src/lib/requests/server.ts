@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { brandReadiness, type Readiness, type ReadinessInput } from './readiness'
 import {
   readAnswers, readChecks, readPin, readPhotos, readPoints, SIZES, isSize,
-  type Ad, type AdFile, type Answers, type BrandOption, type Comment, type Concept, type Product, type Question, type Review, type Size, type Snapshot, type Status,
+  type Ad, type AdFile, type Answers, type BrandOption, type Comment, type Competitor, type Concept, type Product, type Question, type Review, type Size, type Snapshot, type Status,
 } from './model'
 
 type Db = SupabaseClient
@@ -63,12 +63,13 @@ export const toProduct = (r: Row): Product => ({
   photos: readPhotos(r.photos), points: readPoints(r.points),
 })
 
-export async function loadBrandSetup(db: Db, brandId: string): Promise<{ options: BrandOption[]; products: Product[] }> {
-  const [o, p] = await Promise.all([
+export async function loadBrandSetup(db: Db, brandId: string): Promise<{ options: BrandOption[]; products: Product[]; competitors: Competitor[] }> {
+  const [o, p, c] = await Promise.all([
     all((a, b) => db.from('brand_request_options').select('id, kind, name, body').eq('brand_id', brandId).order('created_at').order('id').range(a, b)),
     all((a, b) => db.from('brand_products').select('*').eq('brand_id', brandId).order('name').order('id').range(a, b)),
+    all((a, b) => db.from('brand_competitors').select('id, name').eq('brand_id', brandId).order('created_at').order('id').range(a, b)),
   ])
-  return { options: o as unknown as BrandOption[], products: p.map(toProduct) }
+  return { options: o as unknown as BrandOption[], products: p.map(toProduct), competitors: c as unknown as Competitor[] }
 }
 
 export interface RequestRow {

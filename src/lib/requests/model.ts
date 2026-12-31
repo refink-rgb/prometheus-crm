@@ -51,7 +51,11 @@ export const inSentence = (label: string) => label.charAt(0).toLowerCase() + lab
 
 // ── the form ─────────────────────────────────────────────────────────────
 
-export interface Pick { id: string; image: string; label: string; keep: string }
+/** Where a picked ad came from: the brand itself, a competitor, or the shared library. */
+export const SOURCES = ['own', 'competitor', 'library'] as const
+export type Source = (typeof SOURCES)[number]
+export interface Pick { id: string; image: string; label: string; keep: string; from: Source }
+export interface Competitor { id: string; name: string }
 export interface Idea { desc: string; link: string; image: string }
 export const PAGE_TYPES = [
   { id: 'product', label: 'Product page' }, { id: 'collection', label: 'Collection page' }, { id: 'home', label: 'Home page' },
@@ -118,7 +122,7 @@ export function readAnswers(raw: unknown): Answers {
     showPrice: a.showPrice === 'yes' || a.showPrice === 'no' ? a.showPrice : '',
     theme: text(a.theme, 400),
     picks: arr(a.picks).map(rec).filter(p => p.id && safeUrl(p.image)).slice(0, 60)
-      .map(p => ({ id: text(p.id, 200), image: safeUrl(p.image), label: text(p.label, 200), keep: text(p.keep, 1000) })),
+      .map(p => ({ id: text(p.id, 200), image: safeUrl(p.image), label: text(p.label, 200), keep: text(p.keep, 1000), from: SOURCES.find(f => f === p.from) ?? 'library' })),
     ideas: arr(a.ideas).map(rec).slice(0, 30).map(i => ({ desc: text(i.desc, 2000), link: text(i.link, 2000), image: safeUrl(i.image) })),
     note: text(a.note),
     confirmed: a.confirmed === true,
@@ -135,6 +139,13 @@ export const money = (price: string) => (/^[\d.,]+( to [\d.,]+)?$/.test(price.tr
 /** Every link the ads lead to. Each product's ads lead to its own page. */
 export const leadsTo = (a: Answers, products: Product[]): string[] =>
   [...new Set((a.pageType === 'product' ? products.map(p => p.url) : [a.landing]).map(safeUrl).filter(Boolean))]
+/** An idea someone opened and left empty doesn't count, and never blocks sending. */
+export const started = (i: Idea) => !!(i.desc.trim() || i.link.trim() || i.image)
+export function describeIdeas(a: Answers): string {
+  const n = (f: Source) => a.picks.filter(p => p.from === f).length
+  return ([[n('own'), 'from the brand’s own ads'], [n('competitor'), 'from competitors'], [n('library'), 'from the library'], [a.ideas.filter(started).length, 'of your own']] as const)
+    .filter(([x]) => x).map(([x, w]) => `${x} ${w}`).join(', ')
+}
 export const readPoints = (raw: unknown): Point[] =>
   arr(raw).map(rec).map(p => ({ feature: text(p.feature, 500), benefit: text(p.benefit, 500) })).filter(p => p.feature || p.benefit).slice(0, 12)
 /** The same product in the brand's store. */
@@ -174,7 +185,7 @@ export function requestMissing(a: Answers, ctx: FormContext): { step: number; te
   need(4, a.offerMode !== 'offer' || a.offer.trim(), 'Write what the offer is')
   need(4, a.showPrice, 'Say if the ads can show the price')
   need(5, a.picks.length + a.ideas.filter(i => i.desc.trim()).length, 'Choose at least one idea or add your own')
-  a.ideas.forEach((i, n) => need(5, i.desc.trim(), `Describe your own idea ${n + 1}, or remove it`))
+  a.ideas.forEach((i, n) => need(5, i.desc.trim() || !started(i), `Describe your own idea ${n + 1}, or remove it`))
   need(6, a.confirmed, 'Confirm that the products, offer and dates are right')
   return out
 }

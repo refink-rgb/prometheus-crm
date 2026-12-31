@@ -9,6 +9,7 @@
 --                              brand can have several, and a request picks one.
 --   brand_products             products with photos and selling points, saved on
 --                              the brand so they are written once.
+--   brand_competitors          who the brand is up against
 --   brand_request_owners       who is getting a brand file we still miss
 --   creative_requests          one job: the form's answers and where the job is
 --   creative_request_concepts  one idea in the brief, in versions A to E
@@ -60,6 +61,16 @@ CREATE TABLE IF NOT EXISTS public.brand_products (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS brand_products_name_uniq ON public.brand_products (brand_id, lower(btrim(name)));
+
+-- Who the brand is up against. Their ads show in the form's Inspiration step.
+CREATE TABLE IF NOT EXISTS public.brand_competitors (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id   UUID NOT NULL REFERENCES public.brands(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 120),
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS brand_competitors_name_uniq ON public.brand_competitors (brand_id, lower(btrim(name)));
 
 -- No request can start until the brand has its guidelines, DNA, logo and product
 -- photos. This says who is getting a missing one: a person, or 'client'.
@@ -220,7 +231,7 @@ CREATE INDEX IF NOT EXISTS idx_client_rule_mentions_request_comment ON public.cl
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['brand_request_options', 'brand_products', 'brand_request_owners', 'creative_requests',
+  FOREACH t IN ARRAY ARRAY['brand_request_options', 'brand_products', 'brand_competitors', 'brand_request_owners', 'creative_requests',
     'creative_request_concepts', 'creative_request_questions', 'creative_request_ads',
     'creative_request_rounds', 'creative_request_files', 'creative_request_comments'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);

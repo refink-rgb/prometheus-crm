@@ -59,7 +59,9 @@ test('a finished form has nothing missing; each hole is named on its step', () =
   assert.deepEqual(steps({ showPrice: 'yes' }), [2], 'a price in the ads needs the price')
   assert.deepEqual(steps({ landing: 'javascript:alert(1)' }), [3])
   assert.deepEqual(steps({ pageType: '' }), [3])
-  assert.deepEqual(steps({ ideas: [{ desc: ' ', link: '', image: '' }] }), [5, 5])
+  assert.deepEqual(steps({ ideas: [...full.ideas, { desc: '', link: '', image: '' }] }), [], 'an empty idea is ignored')
+  assert.deepEqual(steps({ ideas: [...full.ideas, { desc: '', link: 'https://x.test', image: '' }] }), [5])
+  assert.deepEqual(steps({ ideas: [{ desc: ' ', link: '', image: '' }] }), [5])
 })
 
 test('prices read well, and a product is found in the store by page or name', () => {
@@ -79,7 +81,8 @@ test('answers from the browser are cleaned', () => {
   const a = readAnswers({ ads: 5000, sizes: ['9:16', 'x', '4:5'], picks: [{ id: '1', image: 'javascript:1' }, null, { id: '2', image: 'https://x.test/2.jpg' }], ideas: 'no', confirmed: 'yes' })
   assert.equal(a.ads, null)
   assert.deepEqual(a.sizes, ['4:5', '9:16'])
-  assert.deepEqual(a.picks.map(p => p.id), ['2'])
+  assert.deepEqual(a.picks.map(p => [p.id, p.from]), [['2', 'library']])
+  assert.equal(readAnswers({ picks: [{ id: '3', image: 'https://x.test/3.jpg', from: 'own' }] }).picks[0].from, 'own')
   assert.deepEqual([a.ideas, a.confirmed], [[], false])
   assert.deepEqual(readAnswers(null), EMPTY_ANSWERS)
   assert.deepEqual(readAnswers({ sizes: [] }).sizes, [], 'unticking every size sticks')

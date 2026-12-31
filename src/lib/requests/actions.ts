@@ -12,13 +12,14 @@ import { createClient } from '@/lib/supabase/server'
 import { createNotifications } from '@/lib/notifications'
 import { BRAND_DOC_BUCKET, BRAND_DOC_TYPES, MAX_BRAND_DOC_BYTES, brandDocPath, isUuid, safeDocName } from '@/lib/brand-docs'
 import { canReview, canReviewAds, requestPeople, requestUser, type RequestUser } from './access'
+import { readMetaPicture, readOwnAds, type OwnAds } from './own-ads'
 import { isMissingTable, loadBrandReadiness, loadBrandSetup, loadRequest, publicUrl, REQUEST_BUCKET, toProduct, type RequestDetail } from './server'
 import { mustHave } from './readiness'
 import { readStore, type StoreProduct } from './store'
 import {
   approvedRound, conceptMissing, conceptPlan, filePrefix, inSentence, isSize, inStore, LAYOUTS, OPTION_WORDS, readAnswers, readChecks,
-  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, toReview, words,
-  type Answers, type BrandOption, type OptionKind, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
+  readPhotos, readPoints, requestMissing, REQUESTS_MIGRATION, reviewMissing, roundOf, roundReady, adCode, safeUrl, started, toReview, words,
+  type Answers, type BrandOption, type Competitor, type OptionKind, type Concept, type Layout, type Point, type Product, type Snapshot, type Status,
 } from './model'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -212,7 +213,7 @@ export async function sendRequest(id: string): Promise<Result> {
   // The brief starts with one concept per idea, so the maker never opens a blank page.
   const ideas = [
     ...answers.picks.map(p => ({ name: p.label, ref: p.image, keep: p.keep })),
-    ...answers.ideas.map(i => ({ name: '', ref: i.image, keep: [i.desc.trim(), i.link.trim()].filter(Boolean).join('\n') })),
+    ...answers.ideas.filter(started).map(i => ({ name: '', ref: i.image, keep: [i.desc.trim(), i.link.trim()].filter(Boolean).join('\n') })),
   ]
   const plan = conceptPlan(answers.ads!, answers.versions)
   const { error } = await s.db.from('creative_request_concepts').upsert(plan.map((c, i) => {
@@ -501,6 +502,55 @@ export async function addComment(requestId: string, about: { conceptId?: string;
   if (error) return failed(error, 'Your comment wasn’t saved.')
   refresh(requestId)
   return { ok: true }
+}
+
+// ── inspiration ──────────────────────────────────────────────────────────
+
+export async function addCompetitor(brandId: string, name: string): Promise<Result<{ competitor: Competitor }>> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(brandId)) return no('Choose a brand first.')
+  const n = str(name, 120)
+  if (!n) return no('Write the competitor’s name.')
+  const { data, error } = await s.db.from('brand_competitors').insert({ brand_id: brandId, name: n, created_by: s.me.id }).select('id, name').single()
+  if (error?.code === '23505') return no(`${n} is already on the list.`)
+  if (error || !data) return failed(error, 'Could not add the competitor.')
+  return { ok: true, competitor: data }
+}
+
+export async function removeCompetitor(id: string): Promise<Result> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(id)) return no('That competitor is no longer on the list.')
+  const { error } = await s.db.from('brand_competitors').delete().eq('id', id)
+  return error ? failed(error, 'Could not remove it.') : { ok: true }
+}
+
+export async function loadOwnAds(brandId: string): Promise<Result<OwnAds>> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(brandId)) return no('Choose a brand first.')
+  try { return { ok: true, ...await readOwnAds(s.db, brandId) } } catch (e) {
+    console.error('[requests] own ads:', e instanceof Error ? e.message : e)
+    return no('The brand’s ads didn’t load. Try again in a moment.')
+  }
+}
+
+/** A lasting copy of an ad's picture from Meta, for the request to keep. */
+export async function keepOwnAd(requestId: string, adId: string): Promise<Result<{ url: string }>> {
+  const s = await begin()
+  if (!s) return NOT_ALLOWED
+  if (!isUuid(requestId) || !/^\d{5,30}$/.test(adId)) return MOVED
+  const { data: row } = await s.db.from('creative_requests').select('id, brands(meta_ad_account_id)').eq('id', requestId).eq('status', 'draft').maybeSingle()
+  const account = (row?.brands as unknown as { meta_ad_account_id: string | null } | null)?.meta_ad_account_id
+  if (!account) return MOVED
+  const picture = await readMetaPicture(account, adId).catch(() => null)
+  const ext = picture && IMAGE_EXT[picture.type]
+  if (!picture || !ext) return no('That ad’s picture didn’t load. Try another one.')
+  const slot = await s.db.storage.from(REQUEST_BUCKET).createSignedUploadUrl(`requests/${requestId}/${crypto.randomUUID()}.${ext}`)
+  if (slot.error || !slot.data) return failed(slot.error, 'Could not save that picture.')
+  const { error } = await s.db.storage.from(REQUEST_BUCKET).uploadToSignedUrl(slot.data.path, slot.data.token, picture.bytes, { contentType: picture.type, cacheControl: '31536000' })
+  return error ? failed(error, 'Could not save that picture.') : { ok: true, url: publicUrl(slot.data.path) }
 }
 
 const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }

@@ -39,7 +39,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       <div className={s.page}>
         {crumbs}
         <h1>New request for {request.brand.name}</h1>
-        <RequestForm requestId={id} brand={request.brand} initial={answers} initialTitle={request.title} readiness={ready.readiness} gaps={mustHave(ready.readiness)} options={setup.options} products={setup.products} canOpenBrand={me.isMaker} people={(await requestPeople()).all} />
+        <RequestForm requestId={id} brand={request.brand} initial={answers} initialTitle={request.title} readiness={ready.readiness} gaps={mustHave(ready.readiness)} options={setup.options} products={setup.products} competitors={setup.competitors} canOpenBrand={me.isMaker} people={(await requestPeople()).all} />
       </div>
     )
   }

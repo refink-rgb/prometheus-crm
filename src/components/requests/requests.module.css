@@ -78,6 +78,18 @@
 @media (max-width: 720px) { .prod { grid-template-columns: 1fr; } .point { grid-template-columns: 1fr 28px; } .point textarea:nth-of-type(2) { grid-column: 1; } }
 
 /* inspiration */
+.tray { position: sticky; top: 0; z-index: 3; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.slots { display: flex; gap: 8px; overflow-x: auto; list-style: none; margin: 0; padding: 0; }
+.slots li { flex: none; width: 48px; height: 60px; border: 1px dashed var(--border-strong); border-radius: 7px; display: grid; place-items: center; color: var(--text-secondary); overflow: hidden; }
+.slots .slotOn { border: 2px solid var(--accent); }
+.slots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.door { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 16px; cursor: pointer; }
+.door:hover { border-color: var(--accent); }
+.door[aria-pressed=true] { border-color: var(--accent); background: var(--accent-muted); }
+.door:focus-visible { box-shadow: var(--focus-ring); }
+.accent { color: var(--accent); font-weight: 600; }
+@media (max-width: 720px) { .doors { grid-template-columns: 1fr; gap: 8px; } .door { padding: 12px 14px; } }
 .gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
 .ga { border: 2px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
 .gaOn { border-color: var(--accent); }
