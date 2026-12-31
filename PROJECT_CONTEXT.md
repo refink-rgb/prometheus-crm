@@ -195,3 +195,20 @@ when touching the frame markup; do not switch those wrappers back to `hidden`.
 - Git remote: `https://github.com/refink-rgb/prometheus-crm.git`,
   default branch `main`
 - Git user on prior sessions: `giovane-cyber`
+
+## Requests section (phase 1, 2026-12-30)
+
+- `/requests`: a strategist sends a request, approves the brief, reviews the ads and downloads them. Rules live in `src/lib/requests/model.ts`, writes in `src/lib/requests/actions.ts`.
+- Needs `supabase/migrations/20261230_creative_requests.sql`, then `20261230b_client_accounts.sql`. Until the first runs, `/requests` says so and the rest of the CRM is unchanged. Until the second runs, nobody can be given a client sign-in.
+- `profiles.is_strategist` opens Requests only. `can_edit` opens the whole CRM and lets someone write briefs and add ads. Someone with both gets both. The limit is in the app, not in RLS, like the rest of the CRM.
+- Status: draft, brief, brief_review, making, lead_review, ads_review, client_review, done. Each step is a guarded update (`.eq('status', from)`), so a second click or an old tab can't move a request twice.
+- Ads are checked by the client lead (`lead_id`, picked per request), then the strategist, then the client approves the whole batch. Lead, strategist and maker are always different people. Anything sent back goes through both checks again. The strategist also gets ads the lead passed in an earlier round (`toReview`).
+- A request can't start until the brand has guidelines, brand DNA, a logo and product photos (`mustHave`). `brand_request_owners` says who is getting a missing one.
+- `/client` is the client's dashboard, in the same app. A client is a Supabase Auth user with `app_metadata.client_brand_ids` and NO `profiles` row. RLS here lets any signed-in account read everything, so the migration sets `pgrst.db_pre_request` to a function that refuses client tokens on every Data API request, plus a restrictive Storage policy. So: client pages and actions read with the service role, must check `brandIds` themselves, and may only pass on what `src/lib/requests/client.ts` picks out. Don't unset that role setting.
+- Client sign-ins are made under Requests, Brands. Nothing is emailed: the team copies a one-time link to `/auth/welcome`.
+- Client comments become client rules by themselves. When a client comments on a creative review link, an Evergreen link or a request, `learnRules` (`src/lib/brands/learn-rules.ts`) asks Gemini, after the client has their answer, which comments apply to more than one design. Those are saved as a new rule, one more mention of a rule we have, or new wording when the client changed their mind (`client_rule_history` keeps the old one). Comments about one piece, or that couldn't be read, stay on the Feedback tab as unsorted. Request notes that failed are read again with the next note (`rules_read_at`). Only new comments are read.
+- `rulesForPrompt` is the block of rules for an image prompt. `POST /api/creative/generate` adds it when the caller sends `brand_id`, read fresh for every image. The outside creative skill doesn't send `brand_id` yet. When automatic ads are built, they must use it too.
+- Rules beside the ads come from `client_rules` and `client_rule_mentions`, plus clients' other notes on earlier requests (`src/lib/requests/rules.ts`).
+- Audiences, tones and angles are saved on the brand (`brand_request_options`). Product prices are read from the brand's store each time the form opens; if the store can't be read, the price is typed.
+- Ad file names are `Brand_Product_01A`, and 9:16 adds `_vertical`. Uploads are matched by the number in the name, and the size is read from the picture.
+- Not built yet: sending finished files to Google Drive, competitor and past-winner ads in the form, automatic briefs and ads.

@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { RULES_FOR } from '@/lib/brands/profile'
+import { rulesForPrompt } from '@/lib/brands/rule-reading'
+import { isUuid } from '@/lib/brand-docs'
 import { bearerToken, validateEditorToken } from '@/lib/editor-auth'
 
 export const runtime = 'nodejs'
@@ -14,6 +17,7 @@ export const maxDuration = 300
  *
  * Body: {
  *   prompt: string,
+ *   brand_id?: string,       // adds the client's current rules to the prompt
  *   image_urls?: string[],   // reference images (inspiration first, then product) — max 5
  *   size?: string,           // default "1024x1280" (4:5 @ 1K)
  *   quality?: "low" | "medium" | "high"   // default "medium"
@@ -32,15 +36,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Image engine not configured.' }, { status: 500 })
   }
 
-  let body: { prompt?: string; image_urls?: string[]; size?: string; quality?: string }
+  let body: { prompt?: string; brand_id?: string; image_urls?: string[]; size?: string; quality?: string }
   try {
     body = await request.json()
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const prompt = body.prompt?.trim()
+  let prompt = body.prompt?.trim()
   if (!prompt) return NextResponse.json({ error: 'prompt is required' }, { status: 400 })
+  if (body.brand_id !== undefined) {
+    if (!isUuid(body.brand_id)) return NextResponse.json({ error: 'brand_id is not valid' }, { status: 400 })
+    if (auth.allowed_brand_ids?.length && !auth.allowed_brand_ids.includes(body.brand_id)) return NextResponse.json({ error: 'This token can’t use that brand.' }, { status: 403 })
+    // Read on every image, so a rule from a comment left a minute ago counts.
+    // Better no image than one that ignores what the client told us.
+    const { data, error } = await supabase.from('client_rules').select('rule').eq('brand_id', body.brand_id).eq('status', 'active')
+      .in('area', RULES_FOR.creatives.filter(a => a !== 'video')).order('created_at')
+    if (error) return NextResponse.json({ error: 'Could not load the client’s rules. Try again.' }, { status: 502 })
+    prompt = [prompt, rulesForPrompt(data as { rule: string }[])].filter(Boolean).join('\n\n')
+  }
 
   const size = body.size ?? '1024x1280'
   const quality = ['low', 'medium', 'high'].includes(body.quality ?? '')

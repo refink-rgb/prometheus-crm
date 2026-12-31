@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { bearerToken, validateEditorToken } from '@/lib/editor-auth'
+import { library, lower, sameName, type AdRecord } from '@/lib/creative/library'
 
 export const runtime = 'nodejs'
 
@@ -23,34 +24,7 @@ export const runtime = 'nodejs'
  * are already public — the check is only to keep it off the open internet.
  */
 
-const INDEX_URL =
-  'https://mhizyjlvqrhwzjqywiwz.supabase.co/storage/v1/object/public/ad-inspiration/_library/index.json'
-const TTL_MS = 10 * 60_000
 const MAX_LIMIT = 6000
-
-interface AdRecord {
-  id: string
-  public_url?: string
-  file_name?: string
-  brand?: string
-  industry?: string
-  ad_archetype?: string
-  layout_style?: string
-  color_mood?: string
-  mood?: string
-  composition?: string
-  setting?: string
-  offer_type?: string
-  has_person?: boolean
-  has_text_overlay?: boolean
-  text_overlay?: string
-  text_overlay_purpose?: string
-  tags?: string[]
-  description?: string
-  transferable_concept?: string
-  why_it_works?: string
-  color_palette?: string[]
-}
 
 /** The fields the grid, the facets and the search box need. */
 const SLIM: (keyof AdRecord)[] = [
@@ -59,27 +33,6 @@ const SLIM: (keyof AdRecord)[] = [
   'transferable_concept', 'why_it_works',
 ]
 
-let cache: { at: number; ads: AdRecord[] } | null = null
-let inFlight: Promise<AdRecord[]> | null = null
-
-async function library(): Promise<AdRecord[]> {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.ads
-  // One fetch even when ten requests land on a cold instance together.
-  if (!inFlight) {
-    inFlight = (async () => {
-      const res = await fetch(INDEX_URL, { cache: 'no-store' })
-      if (!res.ok) throw new Error(`library index: HTTP ${res.status}`)
-      const all = (await res.json()) as AdRecord[]
-      // Only records whose image is actually hosted: the rest cannot be shown.
-      const ads = all.filter(a => a && a.id && a.public_url)
-      cache = { at: Date.now(), ads }
-      return ads
-    })().finally(() => { inFlight = null })
-  }
-  return inFlight
-}
-
-const lower = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '')
 const list = (v: string | null): string[] =>
   (v ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
 
@@ -142,7 +95,10 @@ export async function GET(request: Request) {
   const person = p.get('person')          // 'with' | 'no'
   const q = (p.get('q') ?? '').trim().toLowerCase()
 
+  const brand = sameName(p.get('brand'))
+
   let hits = ads
+  if (p.get('brand')) hits = brand ? hits.filter(a => sameName(a.brand) === brand) : []
   if (industry.length) hits = hits.filter(a => industry.includes(lower(a.industry)))
   if (archetype.length) hits = hits.filter(a => archetype.includes(lower(a.ad_archetype)))
   if (mood.length) hits = hits.filter(a => mood.includes(lower(a.color_mood)))
